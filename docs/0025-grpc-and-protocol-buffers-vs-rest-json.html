@@ -4,6 +4,9 @@
 <title>gRPC and Protocol Buffers vs REST/JSON · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,38 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="grpc-and-protocol-buffers-vs-rest-json">gRPC and Protocol Buffers vs REST/JSON</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>gRPC and Protocol Buffers vs REST/JSON</span></nav><div class='page-meta'>2 · Fundamentals · 1,843 words · ~9 min read</div><article><h1 id="grpc-and-protocol-buffers-vs-rest-json">gRPC and Protocol Buffers vs REST/JSON</h1>
 <blockquote>2.1 Networking &amp; protocols · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>gRPC is an RPC framework running over HTTP/2, using Protocol Buffers (protobuf) interface definitions: services and messages are declared in <code>.proto</code> files, code is generated for clients and servers, and payloads are compact binary. REST/JSON is a resource-oriented style over HTTP with human-readable JSON payloads and no mandatory schema. The comparison is really typed-contract-plus-binary versus flexible-text-plus-universality.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Inside a datacentre, services call each other millions of times per second; payload size, serialisation CPU and contract safety dominate, and both sides are controlled by the same organisation — gRPC's home turf. At the public edge, clients are browsers and third parties you do not control; debuggability, cacheability and universal tooling dominate — REST/JSON's home turf. Most mature systems use both, with a gateway translating at the boundary.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Browser/mobile --REST/JSON--&gt; API gateway --gRPC/protobuf--&gt; Services
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Browser/mobile --REST/JSON</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">API gateway --gRPC/protobuf</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">Services</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">order/inventory/pay</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Deadline + cancellation propagate per hop</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Internal: typed contracts, streaming, binary. Edge: cacheable, debuggable.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Browser/mobile --REST/JSON--&gt; API gateway --gRPC/protobuf--&gt; Services
                                    |              order/inventory/pay
                                    v
                          Deadline + cancellation propagate per hop
-Internal: typed contracts, streaming, binary. Edge: cacheable, debuggable.</code></pre>
+Internal: typed contracts, streaming, binary. Edge: cacheable, debuggable.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Protobuf encoding: each field is a varint tag (field number + wire type) plus value; field names never travel. A message <code>{id: 12345, name: "ada", active: true}</code> is roughly 10 bytes binary versus ~40 bytes JSON, and parsing avoids text-to-number conversion. Schema evolution rules: add fields with new numbers (old readers ignore them), never reuse a deleted field number (reserve it), changing a field's type is breaking. This gives forward/backward compatibility discipline that JSON APIs must enforce by convention.</p>
 <p>gRPC call types: unary, server-streaming, client-streaming, bidirectional streaming — all multiplexed over HTTP/2 connections with per-call deadlines, cancellation propagation and metadata (headers). Deadlines propagate across hops: remaining budget travels with the call, so downstream services stop work the caller no longer awaits.</p>
@@ -555,10 +578,30 @@ message ReserveRequest { string sku = 1; int32 qty = 2; string idempotency_key =
 <p>Performance framing (hypothetical orders): protobuf payloads often 2–5x smaller than equivalent JSON and serialise several times faster; at 100k internal QPS that is real CPU and bandwidth. At 100 QPS public API traffic, the difference is noise next to network RTT.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
 <p>Hypothetical checkout path: gateway (REST/JSON public) → order service → inventory, pricing, payment services (gRPC internal), 30k orders/s peak. Internal calls: 4 per order = 120k RPC/s. JSON at a hypothetical 800 B average payload and 20 µs parse each way versus protobuf 250 B and 5 µs: bandwidth 96 MB/s vs 30 MB/s, serialisation CPU roughly 4.8 cores vs 1.2 cores across the fleet — meaningful but not decisive. The decisive factors are contract safety across 40 services owned by 12 teams (generated clients, compile-time breakage instead of runtime surprises) and deadline propagation preventing cascading timeouts. Public API stays REST for third-party developers, with the gateway transcoding.</p>
-<pre><code>browser/partner --REST/JSON--&gt; gateway --gRPC--&gt; order svc
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Worked example (hypothetical)" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">browser/partner --REST/JSON</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">gateway --gRPC</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">order svc</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">inventory (gRPC)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">pricing (gRPC)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">payment (gRPC, deadline 800ms)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>browser/partner --REST/JSON--&gt; gateway --gRPC--&gt; order svc
                                               |-&gt; inventory (gRPC)
                                               |-&gt; pricing   (gRPC)
-                                              |-&gt; payment   (gRPC, deadline 800ms)</code></pre>
+                                              |-&gt; payment   (gRPC, deadline 800ms)</code></pre></details></figure>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>gRPC + protobuf</th><th>REST + JSON</th></tr></thead><tbody>
 <tr><td>Payload</td><td>Binary, compact, fast</td><td>Text, verbose, slower parse</td></tr>
@@ -590,6 +633,30 @@ message ReserveRequest { string sku = 1; int32 qty = 2; string idempotency_key =
 <p>A: Low QPS, human-facing APIs, cacheable GETs — debuggability and ecosystem win.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Contract governance is where gRPC programmes succeed or fail organisationally. A central schema repository with compatibility checks in CI, style rules (naming, pagination fields, error detail types), and deprecation policy prevents forty teams from evolving forty dialects. Standard error model matters: canonical status codes plus structured error details let clients distinguish retryable unavailability from validation failure without parsing messages. Interceptors provide the cross-cutting layer — authentication, logging, tracing, rate limiting — analogous to HTTP middleware, and should be standardised rather than reinvented per service. Versioning strategy is additive evolution within a package version, with breaking changes requiring a new package version and parallel deployment. For REST estates the equivalents are OpenAPI linting, contract tests and API review boards; the tooling differs, the governance need does not. Mentioning this layer in an interview reframes the protocol choice as an organisational decision, which is how senior engineers actually evaluate it.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="where-the-bytes-and-cycles-actually-go">Where the bytes and cycles actually go</h3>
+<p>Protobuf's compactness comes from two choices: field names never travel (each field is a tag varint encoding field number and wire type), and integers use variable-length encoding, so small values cost one byte instead of four or eight. A message with \(f\) fields costs roughly the sum over fields of tag bytes plus value bytes, whereas JSON pays for quoted field names, punctuation, and decimal text for numbers on every message. For a record like an order line with a dozen numeric fields, the ratio commonly lands between two and five times in protobuf's favour, and parsing avoids text-to-number conversion entirely, which is where much of the CPU saving lives. The honest capacity model compares total cost per second at call rate \(q\):</p>
+<div class="math-display">\[\text{bandwidth} = q \times \text{payload}, \qquad \text{cores} \approx q \times t_{\text{serialise+parse}}\]</div>
+<p>At low \(q\) both terms are noise beside network round trips; at \(q\) in the hundreds of thousands they size fleets. Schema evolution is the other formal mechanism: because fields are identified by number, adding a field is safe (old readers skip unknown numbers), deleting one requires reserving its number forever, and changing a field's type or reusing a number corrupts interpretation silently. JSON APIs have no equivalent enforcement, so the same discipline must be imposed by review, contract tests, and versioning policy.</p>
+<p>gRPC layers RPC semantics on HTTP/2: multiplexed streams, per-call deadlines that propagate as remaining budget across hops, cancellation, and metadata. Deadline propagation deserves emphasis because it changes failure behaviour: if the caller's budget is \(D\) and elapsed time is \(e\), downstream receives \(D - e\), so work stops when nobody is waiting for it instead of piling up behind an already-failed request.</p>
+<h3 id="second-worked-example-hypothetical-sensitivity-to-call-rate-and-payload">Second worked example (hypothetical): sensitivity to call rate and payload</h3>
+<p>Hypothetical: two internal services exchange inventory checks. JSON payload averages 600 bytes with 15 microseconds of combined serialise/parse CPU per call; protobuf averages 180 bytes with 4 microseconds. At \(q = 5{,}000\) calls per second, bandwidth is 3 MB/s versus 0.9 MB/s and CPU is 0.075 versus 0.02 cores — irrelevant either way, so choose on contract and tooling grounds. At \(q = 400{,}000\) calls per second, bandwidth becomes 240 MB/s versus 72 MB/s (roughly 1.9 versus 0.6 Gbit/s) and CPU becomes 6 versus 1.6 cores per side; across a fleet of such pairs this is real money and real headroom. Sensitivity to payload shape matters too: messages dominated by one large string or byte blob compress the ratio toward one, because both formats carry the blob nearly verbatim, while messages with many small numeric fields maximise protobuf's edge. Compression narrows the bandwidth gap further for JSON but adds CPU on both sides, partially cancelling the saving it was meant to create.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>The classic gRPC production failure is load imbalance: HTTP/2 multiplexes many calls over one long-lived connection, so layer-4 balancing pins a client's entire call volume to one backend, and deploys or autoscaling events leave the fleet skewed until connections recycle. Layer-7 balancing or client-side balancing with service discovery is required, plus maximum connection age. Giant messages are the second trap: protobuf is not a blob store, default message-size limits exist for a reason, and streaming or object-storage references beat embedding megabytes in an RPC. Unknown fields cut both ways — they enable safe evolution but can silently drop data when an old intermediary re-serialises a message it only partly understands. On the REST side, the symmetric failures are silent breaking changes (a renamed field, a number becoming a string), cache poisoning through wrong cache headers, and chatty resource graphs that force clients into waterfall requests. Browser constraints remain absolute: native gRPC needs HTTP/2 framing control browsers do not expose, so public web traffic needs REST, GraphQL, or a gRPC-Web proxy with reduced streaming.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>Default to gRPC between services you control when call rates are high, contracts are shared across teams, or streaming and deadline propagation matter.</li>
+<li>Keep REST/JSON at public and browser edges where cacheability, debuggability with curl, and universal clients outweigh payload cost.</li>
+<li>Below roughly a few thousand calls per second per pair, decide on governance and tooling, not serialisation benchmarks.</li>
+<li>Enforce protobuf hygiene in CI: reserved numbers for deleted fields, no type changes, compatibility checks on every schema change.</li>
+<li>Balance gRPC at layer 7 or client-side, cap connection age, and always set deadlines; an RPC without a deadline is a cascading-failure invitation.</li>
+<li>Stream or reference large payloads; never embed blobs in unary RPC messages.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://grpc.io/docs/what-is-grpc/introduction/">gRPC documentation: Introduction to gRPC</a></li>
+<li><a href="https://protobuf.dev/programming-guides/encoding/">Protocol Buffers documentation: Encoding</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Protobuf: field numbers on wire, compact binary, strict evolution rules.</li>
@@ -599,7 +666,7 @@ message ReserveRequest { string sku = 1; int32 qty = 2; string idempotency_key =
 <li>Balance gRPC at L7 or client-side; never pin via L4.</li>
 </ul></article><nav class='pager'><a href='0024-websockets-sse-and-long-polling-compared.html'>&larr; WebSockets, SSE and long polling compared</a><a class='next' href='0026-rest-vs-graphql-over-fetching-n-1-caching.html'>REST vs GraphQL: over-fetching, N+1, caching &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#where-the-bytes-and-cycles-actually-go'>Where the bytes and cycles actually go</a><a class='toc-3' href='#second-worked-example-hypothetical-sensitivity-to-call-rate-and-payload'>Second worked example (hypothetical): sensitivity to call rate and payload</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

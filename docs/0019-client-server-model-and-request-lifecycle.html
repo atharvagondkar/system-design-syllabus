@@ -4,6 +4,9 @@
 <title>Client–server model and request lifecycle · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,50 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="client-server-model-and-request-lifecycle">Client–server model and request lifecycle</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Client–server model and request lifecycle</span></nav><div class='page-meta'>2 · Fundamentals · 1,545 words · ~8 min read</div><article><h1 id="client-server-model-and-request-lifecycle">Client–server model and request lifecycle</h1>
 <blockquote>2.1 Networking &amp; protocols · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>The client–server model splits a system into clients that initiate requests (browsers, mobile apps, other services) and servers that listen, process and respond. A request lifecycle is the full path of one interaction: DNS resolution, TCP connection, TLS handshake, HTTP request, load balancing, application processing, data access, response serialisation, and client rendering — each hop adding latency and a failure opportunity.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Every distributed system is this lifecycle repeated with variations. Knowing where time goes and where failures hide at each hop lets you place caches, timeouts and retries correctly instead of guessing. A "slow API" might be DNS, a fresh TLS handshake per request, connection-pool exhaustion, a chatty ORM issuing 200 queries, or a 5 MB response on a mobile link — each with a different fix, all invisible if the lifecycle is treated as a black box.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Client
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Client</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">DNS lookup</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">IP</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="206" text-anchor="middle">TCP handshake (1 RTT)</text>
+<line class="dg-arrow" x1="258" y1="202" x2="306" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">TLS 1.3 (1 RTT)</text>
+<line class="dg-arrow" x1="554" y1="202" x2="602" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="206" text-anchor="middle">HTTP request</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="271" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="296" text-anchor="middle">Server: LB</text>
+<line class="dg-arrow" x1="184" y1="291" x2="232" y2="291" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="271" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="296" text-anchor="middle">app</text>
+<line class="dg-arrow" x1="406" y1="291" x2="454" y2="291" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="271" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="296" text-anchor="middle">cache/DB</text>
+<line class="dg-arrow" x1="628" y1="291" x2="676" y2="291" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="266" width="166" height="50" rx="10"/>
+<text class="dg-text" x="763" y="287" text-anchor="middle">response (keep-alive</text>
+<text class="dg-text" x="763" y="304" text-anchor="middle">reuse)</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">Client renders; connection reused for next request</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client
   |  DNS lookup -&gt; IP
   v
 TCP handshake (1 RTT) -&gt; TLS 1.3 (1 RTT) -&gt; HTTP request
@@ -547,7 +586,7 @@ TCP handshake (1 RTT) -&gt; TLS 1.3 (1 RTT) -&gt; HTTP request
 Server: LB -&gt; app -&gt; cache/DB -&gt; response (keep-alive reuse)
   |
   v
-Client renders; connection reused for next request</code></pre>
+Client renders; connection reused for next request</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Lifecycle stages with typical costs (same-region, warm vs cold):</p>
 <pre><code>1. DNS lookup        cached ~0 ms; cold 10-100+ ms (recursive resolution)
@@ -566,9 +605,36 @@ Client renders; connection reused for next request</code></pre>
 retry budget: total attempts x per-attempt timeout &lt;= client deadline</code></pre>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
 <p>Hypothetical mobile feed request, p99 budget 800 ms to first content. Cold start: DNS 40 ms, TCP 60 ms, TLS 60 ms, request+server 120 ms (gateway 5, service 15, cache/DB 30, serialisation 10, queueing at peak 60), transfer 200 KB at effective 5 Mbps ≈ 320 ms, render 150 ms. Total ≈ 750 ms — inside budget, but transfer and handshakes dominate, not server code. Optimisations in impact order: compress and paginate payload (200 KB → 60 KB saves ~225 ms), connection reuse/preconnect (saves ~120 ms on subsequent requests), CDN for media, then server tuning. A team optimising the 30 ms database query first would gain almost nothing users can feel.</p>
-<pre><code>client --DNS/TCP/TLS--&gt; edge/LB -&gt; gateway -&gt; service -&gt; cache/DB
+<figure class="diagram"><svg viewBox="0 0 860 162" role="img" aria-label="Worked example (hypothetical)" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="122" height="50" rx="10"/>
+<text class="dg-text" x="75" y="35" text-anchor="middle">client</text>
+<text class="dg-text" x="75" y="52" text-anchor="middle">--DNS/TCP/TLS</text>
+<line class="dg-arrow" x1="140" y1="39" x2="188" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="192" y="19" width="122" height="40" rx="10"/>
+<text class="dg-text" x="252" y="44" text-anchor="middle">edge/LB</text>
+<line class="dg-arrow" x1="317" y1="39" x2="365" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="369" y="19" width="122" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">gateway</text>
+<line class="dg-arrow" x1="495" y1="39" x2="543" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="547" y="19" width="122" height="40" rx="10"/>
+<text class="dg-text" x="608" y="44" text-anchor="middle">service</text>
+<line class="dg-arrow" x1="672" y1="39" x2="720" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="724" y="19" width="122" height="40" rx="10"/>
+<text class="dg-text" x="785" y="44" text-anchor="middle">cache/DB</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="132" text-anchor="middle">'</text>
+<line class="dg-arrow" x1="258" y1="128" x2="306" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">response (compressed)</text>
+<line class="dg-arrow" x1="554" y1="128" x2="602" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="132" text-anchor="middle">'</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>client --DNS/TCP/TLS--&gt; edge/LB -&gt; gateway -&gt; service -&gt; cache/DB
    ^                                                      |
-   '---------------- response (compressed) ---------------'</code></pre>
+   '---------------- response (compressed) ---------------'</code></pre></details></figure>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Model variant</th><th>Strength</th><th>Weakness</th></tr></thead><tbody>
 <tr><td>Thin client, server-rendered</td><td>Simple clients, consistent logic</td><td>Round trip per interaction</td></tr>
@@ -595,6 +661,18 @@ retry budget: total attempts x per-attempt timeout &lt;= client deadline</code><
 <p>A: One long-lived connection, server-initiated messages, heartbeat and reconnect logic replace per-request setup.</p>
 <p><strong>Q: Which hop would you instrument first?</strong></p>
 <p>A: End-to-end tracing with per-hop timing; optimise the dominant segment, usually not the database.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The lifecycle's cost structure follows from round trips and bytes. A cold connection pays DNS (often cached), one round trip for TCP, one for TLS 1.3, then the request itself; time to first byte is therefore approximately \(T_{\text{TTFB}} \approx k \cdot \text{RTT} + T_{\text{server}}\) with \(k\) between 2 and 4 depending on caching and resumption, before any application logic runs. Transfer adds \(\frac{\text{bytes}}{\text{bandwidth}}\), but bandwidth is not constant at small sizes: TCP slow start limits the first round trips to an initial congestion window of roughly 10 segments (about 14.6 KB), so a 200 KB response on a 60 ms RTT path needs several window doublings — 14.6, 29, 58, 117 KB cumulative — taking around four round trips even on a fast link. This derivation explains two practical rules at once: why keeping responses under roughly 14 KB makes them single-round-trip fast, and why connection reuse, which preserves the grown congestion window, beats per-request connections by more than handshake time alone.</p>
+<div class="math-display">\[T_{\text{response}} \approx k \cdot \text{RTT} + T_{\text{server}} + \max\left(\frac{\text{bytes}}{B}, \ \text{RTT} \times \left\lceil \log_2 \frac{\text{bytes}}{\text{IW}} \right\rceil \right)\]</div>
+<p>Server-side, Little's law ties concurrency to latency: \(L = \lambda W\), so a service handling 10,000 QPS at 50 ms mean latency holds 500 requests in flight, sizing thread pools, connection pools, and memory. If a downstream dependency slows from 10 ms to 200 ms, in-flight requests toward it multiply twentyfold at constant throughput, which is the mechanism behind pool exhaustion during slow-dependency incidents — the lifecycle view predicts the cascade before it happens. Deadline propagation bounds the damage: each hop's timeout must be strictly less than its caller's remaining budget, and retries must fit inside that budget, otherwise work continues for clients who have already left.</p>
+<p><strong>Second worked example (hypothetical).</strong> Take a hypothetical API client in Mumbai calling a service in Singapore, RTT 55 ms, fetching a 120 KB JSON payload over a fresh connection each time. Cold cost: DNS cached, TCP 55 ms, TLS 55 ms, request and server processing 40 ms, transfer: slow start needs about three to four round trips (165–220 ms) despite ample bandwidth, giving roughly 315–370 ms total. Three interventions compared: connection pooling removes 110 ms of handshake and preserves the congestion window, cutting transfer to near one round trip, for a total near 150 ms. Compressing the payload to 30 KB on the cold path saves perhaps two round trips of slow start, about 110 ms. Moving termination to an edge point of presence 10 ms away cuts every RTT term by 45 ms, saving roughly 180–270 ms across handshakes and slow start — the largest win, because RTT multiplies through the whole lifecycle. Sensitivity: on a same-region path with 2 ms RTT, all three interventions are noise and server processing dominates; the lifecycle decomposition tells you which regime you are in before you optimise.</p>
+<p>Edge cases cluster at the boundaries. Clients behind carrier-grade NAT share IP addresses, so per-IP rate limiting punishes strangers together. Mobile clients vanish mid-request — tunnels, backgrounding, OS kills — so servers must tolerate abandoned work and clients must retry idempotently, since a timeout cannot distinguish "not executed" from "executed, response lost". Clock skew breaks token expiry checks at the margins. Long-lived connections invert the model: WebSockets and gRPC streams amortise setup completely but add heartbeat, reconnect-storm, and load-balancer draining concerns, and a fleet restart can synchronise thousands of reconnects into a self-inflicted denial of service unless jittered. HTTP/2 multiplexing removes head-of-line blocking at the HTTP layer while TCP still imposes it at the byte-stream layer, which is precisely the gap QUIC's independent streams address.</p>
+<p>Decision rules: decompose latency into RTT terms, server terms, and transfer terms before optimising anything, and attack the largest. Reuse connections everywhere; treat a fresh handshake per request as a bug outside one-shot clients. Nest timeouts strictly and budget retries inside the caller's deadline. Keep payloads small enough to respect slow start, or accept and state the round-trip cost. Propagate request IDs and deadlines across every hop so the lifecycle is observable end to end, not per-component.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>RFC 9110, HTTP Semantics: https://www.rfc-editor.org/rfc/rfc9110.html</li>
+<li>RFC 8446, The Transport Layer Security (TLS) Protocol Version 1.3: https://www.rfc-editor.org/rfc/rfc8446.html</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Lifecycle: DNS → TCP (1 RTT) → TLS 1.3 (1 RTT) → request → data → response → render.</li>
@@ -604,7 +682,7 @@ retry budget: total attempts x per-attempt timeout &lt;= client deadline</code><
 <li>Optimise dominant hop: often transfer/render/handshakes, not SQL.</li>
 </ul></article><nav class='pager'><a href='0477-case-design-an-ai-agent-deployment-inside-a-regulated-bank-s-cloud.html'>&larr; Case: design an AI agent deployment inside a regulated bank's cloud</a><a class='next' href='0020-dns-resolution-ttls-anycast-geo-routing.html'>DNS: resolution, TTLs, anycast, geo-routing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Clock skew, NTP and why wall clocks lie · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,30 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="clock-skew-ntp-and-why-wall-clocks-lie">Clock skew, NTP and why wall clocks lie</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Clock skew, NTP and why wall clocks lie</span></nav><div class='page-meta'>2 · Fundamentals · 1,059 words · ~5 min read</div><article><h1 id="clock-skew-ntp-and-why-wall-clocks-lie">Clock skew, NTP and why wall clocks lie</h1>
 <h2 id="definition">Definition</h2>
 <p>Clock skew is the difference between clocks on different machines; clock drift is the rate at which a clock gains or loses time. NTP (Network Time Protocol) disciplines machine clocks toward UTC by exchanging timestamped packets with time servers, typically achieving millisecond accuracy on a LAN and tens of milliseconds over the internet — but never perfect agreement. Wall clocks can also step backwards or forwards when corrected, leap seconds are smeared or inserted, and virtual machines pause. Any design that assumes two machines agree on 'now', or that timestamps order events correctly, is built on sand.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Two wristwatches set from the same radio signal still disagree by a second within days, and neither wearer knows which is right. Distributed systems have the same problem at millisecond scale, except the disagreements silently corrupt ordering, lease expiry, and last-writer-wins conflict resolution. The safe habit is to treat wall-clock time as an approximate label for humans, and use logical clocks, monotonic clocks, or a single sequencing authority for correctness.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Node A clock: 12:00:00.400        Node B clock: 12:00:00.000
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Node A clock: 12:00:00.400 Node B clock: 12:00:00.000</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">write x=1 (ts .400) write x=2 (ts .000, later in real time)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Last-writer-wins picks x=1: wrong. NTP bounds skew, never removes it.</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Use logical clocks / versions for ordering; TrueTime = interval + wait.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Node A clock: 12:00:00.400        Node B clock: 12:00:00.000
    write x=1 (ts .400)               write x=2 (ts .000, later in real time)
 Last-writer-wins picks x=1: wrong. NTP bounds skew, never removes it.
-Use logical clocks / versions for ordering; TrueTime = interval + wait.</code></pre>
+Use logical clocks / versions for ordering; TrueTime = interval + wait.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>NTP estimates offset using four timestamps from a client-server exchange, assuming symmetric network delay; asymmetric routing directly becomes offset error. Chrony and systemd-timesyncd typically hold a healthy server within 1–10 ms of true time; a congested or virtualised host can be off by hundreds of milliseconds, and a misconfigured one by minutes. Monotonic clocks (CLOCK_MONOTONIC, System.nanoTime, performance.now) never step backwards and are the correct tool for measuring durations, timeouts, and TTLs within one machine — but they have arbitrary epochs and cannot be compared across machines.</p>
 <p>Where cross-machine time is unavoidable, design with explicit uncertainty. Google Spanner's TrueTime exposes time as an interval [earliest, latest] with a bounded error ε (a few milliseconds, using GPS and atomic clocks), and commits wait out the uncertainty to guarantee external consistency. Lease-based coordination must assume the holder's clock may run fast: a lease granted for 10 s by a server whose clock is 2 s behind the holder's can be violated in real time, which is why fencing tokens — monotonically increasing numbers checked by the resource — are required rather than trusting expiry alone. Last-writer-wins on wall timestamps silently discards the truly later write whenever skew exceeds the gap between writes.</p>
@@ -579,6 +596,18 @@ A writes x=1 at its t=100 ──▶ B writes x=2 at its t=150 ──▶ LWW keep
 <p>A timestamp combining physical time with a logical counter: it tracks wall time closely, never goes backwards, and preserves causality — if A happens-before B, HLC(A) &lt; HLC(B). Used by CockroachDB and others.</p>
 <p><strong>Q: How do you debug a suspected skew bug?</strong></p>
 <p>Compare NTP offset metrics across the involved hosts at the incident time, look for timestamp inversions in logs, and check for VM migrations or leap events. Then remove the correctness dependency on wall time.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>NTP's offset estimate can be derived from four timestamps. The client sends at \(t_1\) by its clock, the server receives at \(t_2\) and replies at \(t_3\) by its clock, and the client receives at \(t_4\). If forward and reverse network delays are \(d_f\) and \(d_r\), the estimated offset contains an error of \((d_f-d_r)/2\); asymmetry, not raw round-trip time, is the irreducible term. A path that queues 40 ms in one direction and 4 ms in the other therefore biases the estimate by 18 ms even with perfect clocks at both ends. NTP mitigates this with multiple servers, filtering of samples, and disciplining frequency as well as phase, but it cannot distinguish a genuinely fast clock from a persistently asymmetric route. Drift adds a second term: a crystal running 20 parts per million fast gains about 1.7 seconds per day if undisciplined, so the correction loop matters as much as any single measurement.</p>
+<div class="math-display">\[\hat{\theta} = \frac{(t_2-t_1)+(t_3-t_4)}{2}, \qquad \text{error} \approx \frac{d_f-d_r}{2} + \text{drift} \times \text{age}\]</div>
+<p>For correctness arguments, replace a point estimate of now with an interval. If a node's clock is known to be within \(\epsilon\) of true time, an event stamped \(t\) occurred somewhere in \([t-\epsilon, t+\epsilon]\). Two events can be ordered by timestamp only when their intervals do not overlap, which requires a separation greater than \(2\epsilon\). This is the logic Spanner's TrueTime makes explicit: commit timestamps are chosen from the interval and the system waits until the interval has passed, converting uncertainty into a small, visible latency cost. Systems without that machinery must either accept ambiguous ordering or obtain order from a sequencer, a consensus log, or causal metadata such as vector clocks and hybrid logical clocks.</p>
+<p><strong>Hypothetical sensitivity analysis.</strong> Imagine a lease service granting 5-second leases, with measured NTP offset usually under 5 ms but a p99.9 offset of 800 ms during virtual-machine migrations. Designing to the median suggests a safety margin of a few milliseconds; designing to the tail says the lease must exceed roughly 1.6 seconds of combined holder and grantor error before pauses are even considered. If the holder can also stop for a 3-second garbage-collection pause, a 5-second lease is unsafe no matter how good NTP looks on a dashboard, because the holder may wake believing it still owns the resource after another node has taken over. Shortening the lease to 1 second for faster failover makes the arithmetic worse, not better: failover speed is being bought with correctness. The robust fix is a fencing token checked by the storage layer, after which the lease duration becomes an availability and failover-latency choice rather than the sole correctness mechanism. Sensitivity to \(\epsilon\) is similarly sharp for last-writer-wins: with writes arriving 50 ms apart on different nodes, 10 ms skew rarely inverts them, while 200 ms skew inverts most cross-node pairs.</p>
+<p>Edge cases include clocks stepping rather than slewing, which can make a monotonic-looking deadline computed from wall time jump; suspended laptops and paused containers resuming with stale time; leap-second smearing that makes two providers disagree by design around the event; and timestamp-based IDs whose embedded milliseconds go backwards on one node, breaking sort order within that node's own output. Time-zone and calendar errors are a separate family, but they compound skew bugs when expiry is stored as a local timestamp without offset. Certificate validation, JWT expiry, and signed-URL expiry all inherit skew directly, which is why small leeway values exist and why a host minutes out of sync fails in several unrelated-looking ways at once.</p>
+<p>Decision rules: use monotonic clocks for durations, timeouts, and rate limiting inside one process; use logical or hybrid clocks, versions, or a single writer for ordering; and use wall time only where an error of the measured p99.9 offset is harmless. Monitor NTP offset and root dispersion per host and page on sustained offset beyond a threshold such as 100–250 ms for latency-sensitive fleets, well before it reaches lease or token-expiry scales. If a design requires cross-machine time agreement tighter than a few milliseconds, state the required \(\epsilon\), how it is measured, and what happens when the bound is violated; if nobody can answer, the design does not yet have a time model.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc5905">RFC 5905: Network Time Protocol Version 4</a></li>
+<li><a href="https://static.googleusercontent.com/media/research.google.com/en//archive/spanner-osdi2012.pdf">Spanner: Google's Globally-Distributed Database (OSDI 2012)</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Wall clocks disagree by ms–s; NTP bounds but never eliminates skew.</li>
@@ -588,7 +617,7 @@ A writes x=1 at its t=100 ──▶ B writes x=2 at its t=150 ──▶ LWW keep
 <li>TrueTime-style intervals make uncertainty explicit; most systems should avoid needing it.</li>
 </ul></article><nav class='pager'><a href='0041-timeouts-deadlines-and-cancellation-propagation.html'>&larr; Timeouts, deadlines and cancellation propagation</a><a class='next' href='0043-l4-vs-l7-load-balancing.html'>L4 vs L7 load balancing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

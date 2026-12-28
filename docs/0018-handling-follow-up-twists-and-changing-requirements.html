@@ -4,6 +4,9 @@
 <title>Handling follow-up twists and changing requirements · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,43 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="handling-follow-up-twists-and-changing-requirements">Handling follow-up twists and changing requirements</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 1 · Interview method &amp; communication &rsaquo; <span>Handling follow-up twists and changing requirements</span></nav><div class='page-meta'>1 · Interview method &amp; communication · 1,658 words · ~8 min read</div><article><h1 id="handling-follow-up-twists-and-changing-requirements">Handling follow-up twists and changing requirements</h1>
 <blockquote>1.3 Architecture narration &amp; deep dives · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A follow-up twist is a mid-interview requirement change — add search, go multi-region, support 100x traffic, make it exactly-once, handle a celebrity user — that tests whether the design extends gracefully or collapses. Handling it means identifying which assumption broke, tracing the impact through components, and modifying the smallest sufficient part rather than restarting.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Real systems evolve under changing requirements; the twist simulates that evolution in miniature. Interviewers are rarely testing the new feature itself — they are testing composure, impact analysis, and whether your earlier choices (partition key, event stream, ownership boundaries) were made with change in mind. A design built on an event log absorbs "add analytics/search/notifications" as a new consumer; a design with point-to-point coupling absorbs it as surgery.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Agreed design (v1)
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Agreed design (v1)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Twist: "now add X / 10x scale / new region"</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">&gt; Which assumption broke?</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">Resize affected tier</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">&gt; Which NFR changed?</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">Revisit trade-off</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">&gt; What stays valid?</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">Keep, say so explicitly</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">Design v2 = v1 + delta, not a restart</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Agreed design (v1)
       |
       v
 Twist: "now add X / 10x scale / new region"
@@ -548,7 +580,7 @@ Twist: "now add X / 10x scale / new region"
       +--&gt; What stays valid?      --&gt; Keep, say so explicitly
       |
       v
-Design v2 = v1 + delta, not a restart</code></pre>
+Design v2 = v1 + delta, not a restart</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>A repeatable response protocol:</p>
 <pre><code>1. Restate + quantify the twist: "Search over all posts, freshness &lt;60s,
@@ -607,6 +639,18 @@ search: client -&gt; search svc -&gt; index shards -&gt; photo IDs -&gt; metadat
 <p>A: Recognise it, reallocate remaining time to it, and say you are doing so.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Twists also arrive disguised as innocent questions: "how would you add admin tooling?", "what about users in another country?", "can it work during a provider outage?" Each is a scope or NFR change in miniature, and the same protocol applies — quantify, locate impact, extend minimally. Preparing a mental catalogue of extension patterns speeds this up: search implies an indexer over the event stream; multi-country implies residency and latency analysis; provider outage implies queueing, fallback or dual-vendor design; audit requirements imply an append-only log; personalisation implies a feature store and ranking path with freshness budgets. Equally important is recognising when a twist invalidates a foundational choice — for example a partition key that cannot support a newly required global query. Admitting that, estimating the migration (dual-write, backfill, cutover), and explaining how the original choice was reasonable under the original requirements demonstrates more seniority than pretending the design absorbs everything unchanged.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A twist can be analysed as a delta to the requirements vector. The original design satisfies constraints on throughput, latency, consistency, geography, and cost; the twist perturbs one coordinate. Impact analysis is computing which components' sizing or mechanism depended on the perturbed coordinate. Components whose load formula contains the changed variable must be resized or replaced; components whose formula does not are provably untouched, and saying so is half the answer. This is why keeping estimation formulas visible matters: if database write load was derived as \(\lambda_w = \text{DAU} \times \text{writes per user per day} / 86{,}400\), then a twist multiplying DAU by ten visibly scales exactly the terms containing DAU, while per-request latency terms stay fixed until utilisation effects kick in through queueing.</p>
+<div class="math-display">\[\Delta \text{load}_i = \frac{\partial \text{load}_i}{\partial x} \Delta x, \qquad \text{untouched if } \frac{\partial \text{load}_i}{\partial x} = 0 \text{ and no shared resource couples them}\]</div>
+<p>Coupling is the subtlety: components can be indirectly affected through shared resources — a new search indexer consuming database IOPS, a new region's replication traffic consuming egress budget, a real-time tier holding connections that exhaust load-balancer capacity. The complete impact trace therefore checks three channels: direct load change, shared-resource contention, and invariant change. Invariant twists are the deepest: moving from eventual to strong consistency, or from single-writer to multi-writer, invalidates mechanisms rather than sizes, and no amount of added capacity repairs them. Recognising which channel a twist acts through determines whether the response is resizing, adding a consumer, or renegotiating a trade-off.</p>
+<p><strong>Second worked example (hypothetical).</strong> Suppose a hypothetical design for a food-delivery platform handles 3,000 orders/s peak with restaurant menus cached at the edge and order state in a partitioned store. Twist: live courier tracking on a map, positions updating every 5 seconds, 200,000 active couriers at peak, customers watching their courier. Quantify first: position writes are \(200{,}000 / 5 = 40{,}000\) updates/s — an order of magnitude more writes than orders themselves — while reads are one watcher per active delivery, roughly 150,000 concurrent subscriptions. Impact trace: menu caching and order partitioning are untouched; the write path gains a high-frequency, low-value-per-write stream that must not land in the order store, so positions go to an in-memory geospatial tier keyed by courier, with only sampled positions persisted for dispute resolution. Delivery to watchers needs a WebSocket or SSE tier holding 150,000 connections, fanning each courier's updates to typically one subscriber — cheap fan-out, expensive connection count. Sensitivity: if update interval tightens to 1 second, writes quintuple to 200,000/s and client-side interpolation between 5-second updates becomes clearly preferable to raw frequency; if watchers per courier rise (family sharing), pub/sub fan-out replaces direct push. The design delta is two added components and zero modifications to the order path — the signature of a well-seamed original.</p>
+<p>Edge cases include twists that contradict physics or each other: strong consistency, multi-region active-active, and single-digit-millisecond writes cannot coexist because coordination costs at least a cross-region round trip; the correct response derives that bound and negotiates which constraint yields per operation. A twist may also invalidate the partition key — adding a global leaderboard to a store partitioned by user forces scatter-gather or a separate aggregation path, and admitting the migration cost beats pretending otherwise. Cumulative twists are a further trap: each extension adds operational surface, and after several, the honest answer may be that a re-architecture now beats another bolt-on, with the crossover justified by complexity rather than taste. Finally, a twist arriving near the end tests triage: deliver the impact trace and extension sketch, name the deep dive you would run, and protect the summary.</p>
+<p>Decision rules: restate and quantify the twist before touching the diagram — rate, freshness, scope, and which NFR it stresses. Trace direct, shared-resource, and invariant impact, explicitly listing untouched components. Extend through existing seams (event stream, ownership boundaries, idempotent APIs) before modifying working paths. Re-derive the one or two numbers the twist changes; do not re-estimate the whole system. If the twist breaks a foundational choice, say so, price the migration, and explain why the original choice was right under the original requirements.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>Google Cloud Architecture Framework: https://cloud.google.com/architecture/framework</li>
+<li>Apache Kafka documentation (event-streaming concepts and consumers): https://kafka.apache.org/documentation/</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Protocol: restate+quantify, locate impact, extend minimally, re-check NFRs, update board.</li>
@@ -616,7 +660,7 @@ search: client -&gt; search svc -&gt; index shards -&gt; photo IDs -&gt; metadat
 <li>Prepare seams (events, ownership, idempotency), not speculative features.</li>
 </ul></article><nav class='pager'><a href='0017-whiteboard-diagramming-discipline.html'>&larr; Whiteboard diagramming discipline</a><a class='next' href='0197-sli-slo-error-budgets.html'>SLI/SLO/error budgets &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

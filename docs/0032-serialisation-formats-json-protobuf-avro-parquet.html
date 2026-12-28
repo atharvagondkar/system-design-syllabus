@@ -4,6 +4,9 @@
 <title>Serialisation formats: JSON, Protobuf, Avro, Parquet · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="serialisation-formats-json-protobuf-avro-parquet">Serialisation formats: JSON, Protobuf, Avro, Parquet</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Serialisation formats: JSON, Protobuf, Avro, Parquet</span></nav><div class='page-meta'>2 · Fundamentals · 1,623 words · ~8 min read</div><article><h1 id="serialisation-formats-json-protobuf-avro-parquet">Serialisation formats: JSON, Protobuf, Avro, Parquet</h1>
 <blockquote>2.2 Performance concepts · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Serialisation converts in-memory structures to bytes for network or storage. <strong>JSON</strong> is text, self-describing, universal. <strong>Protobuf</strong> is binary with an external schema and field numbers. <strong>Avro</strong> is binary with schema stored alongside/registered, strong schema-evolution support, common in streaming. <strong>Parquet</strong> is a columnar file format for analytics: data stored by column with encoding and compression per column chunk.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Format choice trades size, speed, schema discipline and query pattern. Row formats (JSON, Protobuf, Avro) suit record-at-a-time processing: APIs, events, RPC. Columnar formats suit scanning millions of rows for a few columns: analytics queries read only needed columns, and same-type values compress extremely well. Picking Parquet for an API or JSON for a petabyte scan are symmetric mistakes.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Record:  JSON (text, schema-optional) | Protobuf/Avro (binary, schema)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Record: JSON (text, schema-optional) | Protobuf/Avro (binary, schema)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">APIs, events, RPC: read whole record</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Columnar: Parquet [col A][col B][col C]... scan 2 of 50 cols = 4% bytes</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">analytics: read only needed columns, compress per column</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Record:  JSON (text, schema-optional) | Protobuf/Avro (binary, schema)
          APIs, events, RPC: read whole record
 Columnar: Parquet [col A][col B][col C]... scan 2 of 50 cols = 4% bytes
-         analytics: read only needed columns, compress per column</code></pre>
+         analytics: read only needed columns, compress per column</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Size/speed characteristics (hypothetical record with 10 fields):</p>
 <pre><code>JSON:     ~250 B (field names + text numbers), slow parse, human-readable
@@ -592,6 +609,20 @@ browser API &lt;--- JSON --- gateway &lt;--- Protobuf --- services</code></pre>
 <p>A: Tooling to decode with schema; log sampled decoded events, keep raw bytes for replay.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Format choice also interacts with evolution of the data itself. Event schemas accrete optional fields over years; consumers must tolerate unknown fields, and producers must never change a field's meaning — a price field silently switching from dollars to cents is a semantic breaking change no registry can detect. Documentation and ownership metadata in the registry, plus contract tests between producer and key consumers, guard the semantic layer. For analytics, partitioning layout matters as much as format: Parquet files partitioned by date and clustered by common filter columns enable partition pruning, while over-partitioning creates the tiny-files problem. Compression codec choice inside Parquet (snappy for speed, zstd for ratio) repeats the CPU-versus-bytes trade at file level. Finally, data contracts between teams — schema, freshness, quality checks, deprecation notice — turn format decisions into organisational agreements. In interviews, mentioning registries, compatibility modes and data contracts signals pipeline experience beyond naming formats.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Serialisation cost decomposes into bytes on the wire, CPU per record, and schema-governance cost, and each format optimises a different term. Protobuf encodes a field as a tag varint plus payload: integers use base-128 varints, so a value \(v\) needs \(\lceil \log_{128}(v+1)\rceil\) bytes, small numbers cost one byte, and negative <code>int32</code> values sign-extend to ten bytes unless <code>sint32</code> zigzag encoding is used — a classic silent bloat. Avro omits tags entirely because reader and writer schemas define field order, saving a byte or two per field but making the schema itself part of every decode. JSON pays for field names, decimal digits, quotes and escaping on every record, and its parser must scan, validate UTF-8, convert numbers and allocate strings, which is why CPU per megabyte is several times higher.</p>
+<div class="math-display">\[B_{\text{scan}} = R \times \sum_{j\in\text{projected}} w_j \times (1-\text{skip rate}), \qquad \text{row scan}=R\times\sum_{j=1}^{n} w_j\]</div>
+<p>Parquet's advantage is exactly that projection term: reading \(k\) of \(n\) columns costs about \(k/n\) of the bytes before encoding, then dictionary encoding replaces repeated strings with small integer codes, run-length encoding collapses repeats, and per-row-group min/max statistics let predicate pushdown skip whole chunks. The same layout is terrible for point lookups, where reconstructing one record touches every column chunk.</p>
+<p><strong>Second worked example (hypothetical).</strong> A telemetry pipeline emits 50,000 events/s with 20 fields averaging 180 B as JSON, 55 B as Protobuf and 48 B as Avro. Daily volume is \(50{,}000\times86{,}400\times180\approx778\) GB/day JSON versus 238 GB Protobuf and 207 GB Avro; at a hypothetical egress-plus-storage cost the format choice dominates the bill before compression. Sensitivity: if events grow a free-text field averaging 2 KB, all three formats converge near 2.1 KB and the binary advantage shrinks to under 10%, so the decision flips to debuggability; conversely, if analytics queries project 3 of 20 columns, Parquet reads roughly \(3/20\) of an already compressed dataset, an order-of-magnitude scan saving no row format can match. CPU sensitivity matters at the edge: parsing 778 GB/day of JSON at a hypothetical 200 MB/s/core needs about 45 core-days per day continuously, versus roughly a third of that for binary decoding.</p>
+<p>Edge cases: schema evolution breaks when a Protobuf field number is reused, when an Avro default is missing for a new field read by old consumers, or when JSON producers emit integers exceeding \(2^{53}\) and JavaScript consumers silently lose precision. Parquet suffers small-file pathology — millions of kilobyte files make metadata and listing dominate — and high-cardinality columns defeat dictionary encoding, falling back to plain encoding with worse ratio. Nested repeated fields shred into definition/repetition levels whose cost surprises teams expecting flat-table performance. Semantic drift (units, timezone, null-versus-absent) passes every compatibility check.</p>
+<p>Decision rules: JSON at public edges and below roughly 1k records/s where humans debug; Protobuf for internal RPC and mobile payloads with a <code>.proto</code> contract in version control; Avro or Protobuf plus a registry with backward-compatibility enforcement for event streams; Parquet (or another columnar format) once analytical scans exceed a few hundred gigabytes or projection is narrow, with compaction toward 128 MB–1 GB files. Require additive-only changes, reserved field numbers, defaults for new fields, and contract tests in CI; measure bytes and parse CPU on production-shaped payloads before migrating.</p>
+<p>Governance completes the picture: keep schemas in version control beside the code that produces them, run compatibility checks in continuous integration rather than at deploy time, and publish a deprecation window during which old and new fields coexist. For analytics, record partition layout and clustering keys alongside the format decision, since a well-encoded Parquet dataset partitioned by a high-cardinality column still scans badly. Sampling decoded records into logs, with personal data redacted, preserves debuggability that binary formats otherwise remove.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>Protocol Buffers language guide: https://protobuf.dev/programming-guides/proto3/</li>
+<li>Apache Avro specification: https://avro.apache.org/docs/current/specification/</li>
+<li>Apache Parquet documentation: https://parquet.apache.org/docs/</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Row formats for records/APIs/events; columnar Parquet for scans.</li>
@@ -601,7 +632,7 @@ browser API &lt;--- JSON --- gateway &lt;--- Protobuf --- services</code></pre>
 <li>JSON at the edge for universality; binary inside for efficiency.</li>
 </ul></article><nav class='pager'><a href='0031-connection-pooling-and-keep-alive.html'>&larr; Connection pooling and keep-alive</a><a class='next' href='0033-compression-gzip-brotli-zstd-trade-offs.html'>Compression: gzip/brotli/zstd trade-offs &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

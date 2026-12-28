@@ -4,6 +4,9 @@
 <title>Failure-mode narration: what happens when X dies · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,21 +534,65 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="failure-mode-narration-what-happens-when-x-dies">Failure-mode narration: what happens when X dies</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 1 · Interview method &amp; communication &rsaquo; <span>Failure-mode narration: what happens when X dies</span></nav><div class='page-meta'>1 · Interview method &amp; communication · 1,668 words · ~8 min read</div><article><h1 id="failure-mode-narration-what-happens-when-x-dies">Failure-mode narration: what happens when X dies</h1>
 <blockquote>1.3 Architecture narration &amp; deep dives · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Failure-mode narration walks specific failures — a process, node, availability zone, region, dependency, or bad deploy — through the design, stating detection, failover mechanism, data-loss window (RPO), recovery time (RTO), and user-visible impact. It replaces the claim "the system is highly available" with a checkable story per failure class.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Components fail routinely at scale: with thousands of nodes, daily hardware failures are normal, and AZ or dependency outages are yearly certainties. A design's real availability is determined by its failure behaviour, not its steady state. Interviewers probe this because it separates candidates who have been paged from those who have only drawn diagrams — and because redundancy without failover semantics (replicas nobody promotes, backups nobody restored) is decoration.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Client --&gt; LB --&gt; App instance X  --dies--&gt; LB ejects X
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">Client</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">LB</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">App instance X --dies</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">LB ejects X</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">traffic</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">survivors</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">DB primary --dies</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">replica promoted (fencing!)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">Cache --dies</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">DB absorbs miss storm?</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="374" text-anchor="middle">For each box: detect</text>
+<line class="dg-arrow" x1="184" y1="370" x2="232" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="350" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="374" text-anchor="middle">fail over</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="374" text-anchor="middle">data loss?</text>
+<line class="dg-arrow" x1="628" y1="370" x2="676" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="350" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="374" text-anchor="middle">user impact?</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client --&gt; LB --&gt; App instance X  --dies--&gt; LB ejects X
                      |                         traffic -&gt; survivors
                      v
                   DB primary --dies--&gt; replica promoted (fencing!)
                      |
                      v
                   Cache --dies--&gt; DB absorbs miss storm?
-For each box: detect -&gt; fail over -&gt; data loss? -&gt; user impact?</code></pre>
+For each box: detect -&gt; fail over -&gt; data loss? -&gt; user impact?</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>For each failure, answer five questions:</p>
 <pre><code>1. Detection:  health checks, heartbeat timeout, error-rate alert (how fast?)
@@ -605,6 +652,18 @@ data corruption   -&gt; backups, point-in-time restore, immutable event log repl
 <p>A: Point-in-time restore plus event-log replay; immutable backups with retention beyond detection lag.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Two failure classes deserve explicit mention because candidates omit them. The first is slow failure: a dependency that responds in 10 seconds instead of failing fast, exhausting thread pools and connection pools while health checks still pass. Deadlines, timeouts and circuit breakers exist precisely for this grey failure, and bulkheads ensure one slow dependency cannot consume every thread. The second is bad-data failure: a poison message crashing consumers in a loop, a corrupted record breaking reads, or a buggy deploy writing invalid state that replication faithfully copies everywhere. Defences are schema validation at write boundaries, dead-letter queues with replay tooling, immutable backups predating detection lag, and canary deploys that limit how much bad state can be written before detection. Narrating one slow-failure and one bad-data scenario, alongside the standard node/AZ/region walk, covers the failure space interviewers actually probe and demonstrates operational experience beyond box redundancy.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Failure narration gains force from availability arithmetic. Components in series multiply: if a request needs services with availabilities \(A_1, \dots, A_n\) all up, composite availability is \(\prod_i A_i\), so five dependencies at 99.9% each yield about 99.5% — roughly 3.6 hours of downtime a month — before your own code fails at all. Redundancy in parallel complements: two independent replicas at 99.9% give \(1 - (1-A)^2 = 99.9999\%\) in the idealised model. The gap between the formula and reality is correlation. Shared availability zones, shared deploys, shared configuration pushes, and shared dependencies make failures coincide, so the honest derivation states the independence assumption and then attacks it: what single event kills both replicas?</p>
+<div class="math-display">\[A_{\text{series}} = \prod_{i=1}^{n} A_i, \qquad A_{\text{parallel}} = 1 - \prod_{i=1}^{n} (1 - A_i), \qquad \text{error budget} = (1 - A_{\text{SLO}}) \times \text{window}\]</div>
+<p>Error budgets convert failover speed into a requirement. A 99.95% monthly SLO allows about 21.6 minutes of downtime; if detection takes 1 minute and promotion 2 minutes, one failover consumes roughly a seventh of the budget, so seven such events exhaust it. That arithmetic decides whether automatic failover is mandatory or manual runbooks suffice, and whether synchronous replication's latency cost is justified by an RPO near zero. RPO itself derives from replication mode: synchronous standby bounds loss at zero for acknowledged writes but couples write latency to the standby's round trip; asynchronous replication's loss window equals replication lag at the moment of failure, which grows under load precisely when failure is likeliest. Quorum systems split the difference: with \(N\) replicas and write quorum \(W\), a write survives \(N - W\) replica losses, and choosing \(W &gt; N/2\) prevents two disjoint majorities from both accepting writes.</p>
+<p><strong>Second worked example (hypothetical).</strong> Take a hypothetical payments ledger running in three availability zones with a quorum store, \(N = 3\), \(W = 2\), \(R = 2\). Losing one zone leaves a majority, so writes continue; capacity falls by a third, so peak utilisation across three zones must stay under about 66% for survivors to absorb load without queueing collapse — a sizing rule derived directly from the failure case, not from steady state. Suppose instead the design used a single primary with an asynchronous replica lagging 800 ms at peak and processing 5,000 writes/s: expected loss on primary death is about \(5{,}000 \times 0.8 = 4{,}000\) acknowledged writes, each needing reconciliation against payment-provider records. Sensitivity: if lag spikes to 10 seconds during a traffic surge — plausible, since lag grows with write rate — loss becomes 50,000 writes. The narration should therefore quote RPO at peak lag, not average lag, and state the reconciliation mechanism that makes the loss recoverable rather than merely regrettable.</p>
+<p>Edge cases are where cascades live. Retry amplification: if every client retries three times against a failing dependency, offered load quadruples at the worst moment, converting a partial outage into a total one; retry budgets, backoff with jitter, and circuit breakers bound the multiplier. Slow failure defeats health checks that only test liveness, so timeouts and latency-based ejection matter as much as crash detection. Split-brain during network partition is the correctness edge: fencing tokens or quorum intersection must ensure the old primary cannot keep accepting writes after promotion. Recovery itself is a failure mode — a returning region with cold caches receiving full traffic can fall over again, so gradual traffic ramping and cache warming are part of the failover story, not an afterthought. Bad data replicates faithfully, which is why backups must predate detection lag, not just the failure.</p>
+<p>Decision rules: for each failure class state detection time, blast radius as a fraction of traffic, failover mechanism, RPO, and RTO, in that order. Size fleets so the surviving capacity after losing the largest failure domain still meets peak at safe utilisation. Prefer automatic failover when one manual incident would consume a large share of the error budget; prefer manual when split-brain risk outweighs downtime cost, and say which you chose. Bound every retry loop with a budget and every dependency call with a deadline. Treat untested failover as absent: game days and restore rehearsals are design components, not operational garnish.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>Google, <em>Site Reliability Engineering</em>, chapter on addressing cascading failures: https://sre.google/sre-book/addressing-cascading-failures/</li>
+<li>Ongaro and Ousterhout, "In Search of an Understandable Consensus Algorithm" (Raft): https://raft.github.io/raft.pdf</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Per failure: detection, blast radius, failover, RPO, RTO, user impact.</li>
@@ -614,7 +673,7 @@ data corruption   -&gt; backups, point-in-time restore, immutable event log repl
 <li>Untested failover/restore does not exist.</li>
 </ul></article><nav class='pager'><a href='0014-bottleneck-hunting-and-scaling-the-design-10x-100x.html'>&larr; Bottleneck hunting and scaling the design 10x/100x</a><a class='next' href='0016-cost-and-operability-as-design-constraints.html'>Cost and operability as design constraints &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

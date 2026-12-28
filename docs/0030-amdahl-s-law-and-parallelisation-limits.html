@@ -4,6 +4,9 @@
 <title>Amdahl's Law and parallelisation limits · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,7 +534,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="amdahl-s-law-and-parallelisation-limits">Amdahl's Law and parallelisation limits</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Amdahl's Law and parallelisation limits</span></nav><div class='page-meta'>2 · Fundamentals · 1,824 words · ~9 min read</div><article><h1 id="amdahl-s-law-and-parallelisation-limits">Amdahl's Law and parallelisation limits</h1>
 <blockquote>2.2 Performance concepts · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Amdahl's Law bounds the speedup from parallelising a task: if a fraction s of the work is inherently serial and (1−s) parallelises perfectly across N workers, maximum speedup is</p>
@@ -541,10 +544,27 @@ as N -&gt; infinity:  speedup_max = 1/s</code></pre>
 <h2 id="intuition">Intuition</h2>
 <p>Every system has a serial core: a lock, a single primary accepting writes, a coordinator, a sequential pipeline stage, one hot partition. Parallelism accelerates everything around that core and then stops helping. Amdahl's Law turns "just shard it / add workers" into a quantitative question — what fraction remains serial, and what does the curve look like — which is exactly where scaling designs succeed or stall.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Task: [serial 10%][parallel 90% split over N workers]
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Task: [serial 10%][parallel 90% split over N workers]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Speedup = 1 / (s + (1-s)/N) s=0.10</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">max 10x, however large N</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">N=1: 1x N=10: ~5.3x N=100: ~9.2x N=inf: 10x</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Shrink the serial part; adding workers cannot.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Task: [serial 10%][parallel 90% split over N workers]
 Speedup = 1 / (s + (1-s)/N)     s=0.10 -&gt; max 10x, however large N
         N=1: 1x    N=10: ~5.3x    N=100: ~9.2x    N=inf: 10x
-Shrink the serial part; adding workers cannot.</code></pre>
+Shrink the serial part; adding workers cannot.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Speedup table:</p>
 <pre><code>serial s   N=4     N=16    N=64    N=inf
@@ -603,6 +623,30 @@ N=inf: 10x -&gt; 10 s floor</code></pre>
 <p>A: When marginal speedup per unit cost falls below alternatives (shrinking s, caching, approximation).</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Measuring the serial fraction in practice uses profiling rather than guessing: time spent waiting on locks, single-threaded stages, coordinator RPCs and the slowest shard reveals where wall-clock serialises. In data-parallel jobs, skew is the usual culprit — one partition holding half the data makes the parallel fraction effectively serial regardless of worker count, which is why partition-key choice and skew handling (salting, splitting hot keys, two-phase aggregation) are Amdahl interventions. Speculative execution, running duplicate copies of straggler tasks and taking the first finisher, attacks the tail component of serial time at modest extra cost. For request-serving systems the analogous move is hedged requests. The economic framing completes the picture: each doubling of workers costs roughly double while speedup increments shrink, so the optimum is an explicit cost-benefit point, and remaining budget is usually better spent shrinking the serial fraction or caching its results. Stating that optimum, rather than maximising worker count, is the mature answer.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="the-derivation-and-where-reality-departs-from-it">The derivation, and where reality departs from it</h3>
+<p>Normalise single-worker execution time to 1, with serial fraction \(s\) and parallel fraction \(1-s\) spread perfectly over \(N\) workers. Execution time becomes \(s + (1-s)/N\), so speedup is</p>
+<div class="math-display">\[S(N) = \frac{1}{s + \frac{1-s}{N}}, \qquad \lim_{N \to \infty} S(N) = \frac{1}{s}\]</div>
+<p>The marginal value of workers collapses quickly: differentiating, each added worker helps in proportion to \((1-s)/N^2\) scaled by \(S(N)^2\), so returns diminish quadratically even before overheads. Real systems add terms Amdahl's original model omits. Coordination cost often grows with \(N\) — consensus rounds, shuffle traffic, all-to-all exchange scaling as \(N\) or \(N^2\) messages — giving an effective time model like \(T(N) = s + (1-s)/N + kN\) for some per-worker overhead \(k\), which has a finite optimum where the parallel term's savings equal overhead growth, after which speedup declines. Measured speedup curves that peak and fall are therefore normal, and the peak, not the asymptote, is the operating target. Stragglers add a statistical serial term: batch completion waits for the slowest of \(N\) workers, whose expected time grows with \(N\), manufacturing an effective \(s\) that rises with fleet size.</p>
+<p>Gustafson's counterpoint changes the question: if problem size scales with \(N\) so parallel work per worker stays constant while serial work stays fixed, scaled speedup is \(S = s + N(1-s)\) in the scaled formulation, near-linear for small \(s\). Throughput systems serving more users with more shards live in this regime; a single request's latency does not. Misclassifying the regime is the most common analytical error — applying Amdahl pessimism to capacity planning, or Gustafson optimism to a latency budget.</p>
+<h3 id="second-worked-example-hypothetical-sensitivity-to-serial-fraction-and-overhead">Second worked example (hypothetical): sensitivity to serial fraction and overhead</h3>
+<p>Hypothetical: a nightly aggregation runs in 60 minutes on one worker. Profiling shows 4% serial (final merge and metadata commit), so the ceiling is \(1/0.04 = 25\times\), a 2.4-minute floor. With \(N = 16\) workers, \(S = 1/(0.04 + 0.96/16) = 10\times\), finishing in 6 minutes. Quadrupling to \(N = 64\) gives \(S = 1/(0.04 + 0.015) \approx 18.2\times\), about 3.3 minutes — four times the fleet for under twice the speed. Halving the serial fraction to 2% instead, by parallelising the merge, yields at \(N = 16\) a speedup of \(1/(0.02 + 0.98/16) \approx 12.3\times\) and raises the ceiling to \(50\times\); at \(N = 64\) it reaches about \(28.6\times\). Sensitivity to measurement error is severe: if true \(s\) is 8% rather than 4%, the \(N = 64\) speedup falls to about \(10.6\times\), barely better than 16 workers under the original estimate. Adding coordination overhead of a hypothetical 0.1% of runtime per worker, \(k = 0.001\), moves the optimum near \(N \approx \sqrt{(1-s)/k} \approx 31\) workers, beyond which the job slows down. The ordering of investments follows: measure \(s\) honestly, shrink it, then buy workers up to the flat part of the curve.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Skew is the distributed-systems disguise of serial fraction: if one partition holds half the data, half the work is effectively serial regardless of worker count, and no fleet size fixes a hot key — salting, splitting, or two-phase aggregation must change the data distribution itself. Serial fractions also hide in client-side work (rendering, single-threaded scripting), in lock hold times that grow with contention, and in sequential pipeline stages where one slow consumer caps end-to-end throughput while every other stage idles. Amdahl analysis fails when \(s\) is not constant: caches warm up, coordination grows, and the serial phase itself may slow under load, so a speedup curve measured at small \(N\) extrapolates badly. Speculative execution and hedged requests attack the straggler component by duplicating slow work and taking the first finisher, trading extra capacity for a thinner effective tail. Optimising the parallel fraction when \(s\) dominates is the classic wasted effort the law exists to prevent.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>Profile to measure the serial fraction before buying parallelism; if \(s\) exceeds about 10%, worker count beyond roughly 16 buys little and redesign buys more.</li>
+<li>Spend first on shrinking \(s\) (partition-key fixes, pre-aggregation, removing global locks, relaxing coordination) because it raises the ceiling itself.</li>
+<li>Stop adding workers where marginal speedup per unit cost falls below the next alternative; state that optimum explicitly in capacity plans.</li>
+<li>Classify the regime before quoting the law: fixed-size latency work is Amdahl, growing-work throughput is Gustafson.</li>
+<li>Watch for speedup that peaks then declines as \(N\) grows; that signature means coordination or contention, not insufficient workers.</li>
+<li>Handle skew and stragglers as serial-fraction problems: split hot keys, use two-phase aggregation, and speculate on slow tasks.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://doi.org/10.1145/1465482.1465560">Amdahl, Validity of the single processor approach to achieving large scale computing capabilities, AFIPS (1967)</a></li>
+<li><a href="https://doi.org/10.1145/42411.42415">Gustafson, Reevaluating Amdahl's Law, Communications of the ACM (1988)</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>speedup(N) = 1/(s + (1−s)/N); ceiling = 1/s.</li>
@@ -612,7 +656,7 @@ N=inf: 10x -&gt; 10 s floor</code></pre>
 <li>Throughput scaling with growing work is Gustafson territory.</li>
 </ul></article><nav class='pager'><a href='0029-little-s-law-and-queueing-intuition.html'>&larr; Little's Law and queueing intuition</a><a class='next' href='0031-connection-pooling-and-keep-alive.html'>Connection pooling and keep-alive &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#the-derivation-and-where-reality-departs-from-it'>The derivation, and where reality departs from it</a><a class='toc-3' href='#second-worked-example-hypothetical-sensitivity-to-serial-fraction-and-overhead'>Second worked example (hypothetical): sensitivity to serial fraction and overhead</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

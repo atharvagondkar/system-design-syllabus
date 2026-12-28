@@ -4,6 +4,9 @@
 <title>Connection pooling and keep-alive · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,44 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="connection-pooling-and-keep-alive">Connection pooling and keep-alive</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Connection pooling and keep-alive</span></nav><div class='page-meta'>2 · Fundamentals · 1,694 words · ~8 min read</div><article><h1 id="connection-pooling-and-keep-alive">Connection pooling and keep-alive</h1>
 <blockquote>2.2 Performance concepts · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Connection pooling maintains a reusable set of established connections (to databases, caches, downstream services) so requests borrow rather than create them. Keep-alive is the HTTP/TCP mechanism that reuses one connection for many requests. Together they amortise handshake costs — TCP 1 RTT, TLS 1–2 RTT, database authentication and session setup — across thousands of operations.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Creating a connection is expensive and, at scale, dangerous: thousands of clients opening fresh connections per request exhaust ephemeral ports, flood servers with handshake CPU, and pile into TIME_WAIT. Pooling converts connection setup into a fixed cost and, equally important, acts as a concurrency limiter protecting downstream systems from unbounded parallelism.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>App instances x100 --pool 50 each--&gt; 5,000 conns --X--&gt; DB (chokes)
+<figure class="diagram"><svg viewBox="0 0 860 256" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="134" y="35" text-anchor="middle">App instances x100 --pool 50</text>
+<text class="dg-text" x="134" y="52" text-anchor="middle">each</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">5,000 conns --X</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">DB (chokes)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="166" height="50" rx="10"/>
+<text class="dg-text" x="97" y="129" text-anchor="middle">App instances x100</text>
+<text class="dg-text" x="97" y="146" text-anchor="middle">--pool 10 each</text>
+<line class="dg-arrow" x1="184" y1="133" x2="232" y2="133" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="113" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="138" text-anchor="middle">PgBouncer</text>
+<line class="dg-arrow" x1="406" y1="133" x2="454" y2="133" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="113" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="138" text-anchor="middle">200 server conns</text>
+<line class="dg-arrow" x1="628" y1="133" x2="676" y2="133" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="113" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="138" text-anchor="middle">DB</text>
+<line class="dg-arrow" x1="430" y1="162" x2="430" y2="196" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="202" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="226" text-anchor="middle">Keep-alive: reuse TCP/TLS; pool wait = queue, size for concurrency.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>App instances x100 --pool 50 each--&gt; 5,000 conns --X--&gt; DB (chokes)
 App instances x100 --pool 10 each--&gt; PgBouncer --&gt; 200 server conns --&gt; DB
-Keep-alive: reuse TCP/TLS; pool wait = queue, size for concurrency.</code></pre>
+Keep-alive: reuse TCP/TLS; pool wait = queue, size for concurrency.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Pool sizing follows Little's Law: concurrent usage = QPS × hold time.</p>
 <pre><code>DB pool: 5,000 QPS x 5 ms query = 25 concurrent -&gt; pool ~30-50
@@ -583,6 +614,19 @@ without pooler: 2,000 DB connections, most idle, memory + scheduler cost</code><
 <p>A: Client reuses connection server just closed → errors; set client idle timeout below server's, retry idempotent once.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Pool behaviour during downstream failure deserves explicit design. When a database slows, connections are held longer, the pool empties, and application threads queue — the pool becomes the queueing point, which is actually protective if waits are bounded and excess load sheds fast with clear errors. Unbounded pool waits convert downstream slowness into application-wide thread exhaustion and cascading timeouts. Set pool acquisition timeouts shorter than request deadlines, and alert on wait-queue length. Connection validation strategy matters too: validating every borrow adds a round trip per query, while never validating surfaces stale connections as user errors; validate-on-error with retry, or lightweight periodic validation, balances the two. For HTTP client pools, per-route limits prevent one slow downstream from consuming every connection, mirroring bulkhead isolation. These settings — pool size, acquisition timeout, idle eviction, validation, per-route caps — are the operational surface interviewers probe after the sizing formula, because production incidents live in exactly these defaults.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A pool is a bounded queue in front of a scarce server, so its behaviour is governed jointly by Little's law and queueing delay, not by a magic connection count. Let \(\lambda\) be arrival rate, \(h\) mean hold time per borrow (query plus transaction idle time plus network), and \(c\) pool size. Mean busy connections are \(a=\lambda h\) Erlangs; utilisation is \(\rho=a/c\). Stability needs \(\rho&lt;1\), but latency explodes well before that: for an \(M/M/c\) approximation the probability an arrival waits is given by Erlang-C, and mean wait scales roughly as \(1/(c-\lambda h)\) near saturation. Hence sizing to mean concurrency alone guarantees queueing at p95 hold times.</p>
+<div class="math-display">\[c \ge \lambda h_{p95} + z\sqrt{\lambda h_{p95}}, \qquad \rho=\frac{\lambda h}{c}\le 0.7\text{--}0.8\]</div>
+<p>The square-root term is burst headroom: Poisson arrivals fluctuate by about \(\sqrt{a}\), so a pool of 30 at \(a=25\) (\(\rho=0.83\)) waits often, whereas 40 (\(\rho=0.625\)) rarely does. The opposing bound comes from the server: beyond roughly \(2\times\) cores active queries, context switching, lock contention and buffer thrash reduce throughput per connection (the universal scalability law's contention term), so extra pool slots merely relocate the queue into the database where it is unobservable and unfair. Fleet arithmetic then caps the per-instance pool: \(c_{\text{instance}} \le C_{\text{db budget}}/N_{\text{instances}}\), which is why transaction-mode poolers multiplex many client connections onto few server connections, at the cost of forbidding session state, prepared statements in some modes, and advisory locks held across transactions.</p>
+<p><strong>Second worked example (hypothetical).</strong> A checkout service runs 80 instances, each issuing 400 QPS of queries with \(h=8\) ms mean, \(h_{p99}=60\) ms during a slow index scan. Mean concurrency per instance is \(400\times0.008=3.2\), so a pool of 10 looks generous. Sensitivity: if a downstream lock raises \(h\) to 40 ms, concurrency becomes 16 per instance, \(\rho=1.6\) against pool 10, and the wait queue grows at \(\lambda - c/h = 400-250=150\) requests/s; a 2 s acquisition timeout is exhausted in seconds and errors cascade despite the database being only moderately loaded. Raising every pool to 50 instead presents \(80\times50=4{,}000\) connections to a 16-core primary, where memory per backend and scheduler contention degrade the very hold time being chased. The correct sensitivity response is a pooler capping server connections near 64, short acquisition timeouts, and shedding non-critical queries.</p>
+<p>Edge cases are mostly about state pinned to a connection: a transaction left open holds its slot through think time; a connection returned with uncommitted work, changed session variables, or a huge result set not yet drained poisons the next borrower; half-closed sockets after NAT idle expiry or a load-balancer drain surface only on first reuse, so the first request after idle pays the failure. HTTP/2 inverts the model — one multiplexed connection carries many streams, so pooling becomes balancing across backends and a single connection's flow-control window or head-of-line blocking at TCP level caps throughput; cap requests per connection to rebalance after deploys. Keep-alive timeout must be strictly shorter on the client than on server and intermediary, otherwise reuse races the peer's FIN.</p>
+<p>Decision rules: size from measured \(\lambda h\) at peak, target \(\rho\le0.75\), alert on pool wait p99 and wait-queue length rather than active count alone, set acquisition timeout well inside the request deadline, cap total fleet connections against a stated database budget, add a transaction pooler once instances \(\times\) pool exceeds roughly \(5\times\) database cores, and validate connections on error with one idempotent retry instead of a ping per borrow. If wait time dominates, fix hold time (slow queries, long transactions) before enlarging the pool.</p>
+<p>Operationally, graph active connections, idle connections, waiters and hold-time histograms on one dashboard, because the four curves together distinguish a pool that is too small from a database that is too slow. A rising waiter count with flat database CPU indicts pool size or hold time; rising database CPU with no waiters indicts query cost. Connection lifetime caps also deserve scheduling: recycling every connection at the same moment after a deploy creates a thundering herd of handshakes, so jitter expiry times across the fleet and stagger pool warm-up on instance start.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>PgBouncer usage and pooling modes: https://www.pgbouncer.org/usage.html</li>
+<li>HikariCP pool-sizing analysis: https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Pool size from Little's Law: QPS × hold time, plus headroom.</li>
@@ -592,7 +636,7 @@ without pooler: 2,000 DB connections, most idle, memory + scheduler cost</code><
 <li>Cap connection lifetime for rebalancing; handle stale-connection retries.</li>
 </ul></article><nav class='pager'><a href='0030-amdahl-s-law-and-parallelisation-limits.html'>&larr; Amdahl's Law and parallelisation limits</a><a class='next' href='0032-serialisation-formats-json-protobuf-avro-parquet.html'>Serialisation formats: JSON, Protobuf, Avro, Parquet &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Stateless vs stateful services · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,40 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="stateless-vs-stateful-services">Stateless vs stateful services</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Stateless vs stateful services</span></nav><div class='page-meta'>2 · Fundamentals · 1,617 words · ~8 min read</div><article><h1 id="stateless-vs-stateful-services">Stateless vs stateful services</h1>
 <blockquote>2.2 Performance concepts · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A <strong>stateless service</strong> keeps no client/session data in local memory between requests: each request carries or references everything needed (token, IDs), and any instance can serve any request. A <strong>stateful service</strong> holds state locally — sessions, connections, in-memory data structures, local disk — so requests must return to the same instance or state must be replicated/synchronised.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Statelessness is the foundational scaling move because it makes instances interchangeable: load balancers route freely, autoscaling adds/removes nodes without draining concerns, deploys are rolling restarts, and a crashed instance loses nothing but in-flight requests. Stateful tiers (databases, caches, WebSocket gateways, stream processors) are where the hard problems concentrate — which is why architecture pushes state into as few, purpose-built components as possible and keeps everything else stateless.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Stateless: LB --&gt; App A / App B / App C (any instance, any request)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Stateless: LB</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">App A / App B / App C (any instance, any request)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">state in DB/cache/session store</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">Stateful: LB --sticky</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">App A (session in local memory)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">A dies</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">sessions lost, deploys painful</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Stateless: LB --&gt; App A / App B / App C (any instance, any request)
                     |         state in DB/cache/session store
 Stateful:  LB --sticky--&gt; App A (session in local memory)
-                    A dies -&gt; sessions lost, deploys painful</code></pre>
+                    A dies -&gt; sessions lost, deploys painful</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Where session state goes in a stateless design:</p>
 <pre><code>1. Client-held token (JWT-style): signed claims, no server lookup;
@@ -592,6 +618,19 @@ app tier: disposable, autoscaled 20-&gt;80 instances by QPS</code></pre>
 <p>A: Data must live somewhere; concentrate state in systems built for durability/consistency.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>State placement also determines deployment and scaling mechanics. Stateless tiers suit autoscaling groups and container orchestration: instances start fast, health checks gate traffic, and scale-in is safe. Stateful tiers need stable identities, persistent volumes, ordered startup and careful membership changes — the reason stateful operators and StatefulSet-style abstractions exist. Data gravity follows: computation migrates toward large state rather than moving state to computation, shaping region and cell design. Backup and disaster recovery differ correspondingly; stateless tiers are redeployed from images, stateful tiers are restored from snapshots and logs with tested RTO. Security posture differs too, since stateful stores concentrate sensitive data and attract encryption, access-control and audit requirements. A concise interview framing is that architecture is largely the art of deciding where state lives, how it is partitioned and replicated, and keeping everything else disposable — then the scaling, failure and deployment stories follow from that single decision.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Statelessness converts scaling into arithmetic: if one instance serves \(\mu\) requests/s at target latency and holds no session state, fleet capacity is \(N\mu\) and the load balancer may use any distribution, including power-of-two-choices, without affinity constraints. The cost is that state must be fetched, so per-request latency gains a term for token verification or a store lookup, and the store itself becomes the stateful bottleneck whose capacity must satisfy</p>
+<div class="math-display">\[\lambda_{\text{store}} = \lambda_{\text{requests}}\times f_{\text{lookups}}, \qquad S_{\text{sessions}} = U \times s_{\text{session}} \times R_{\text{replication}}\]</div>
+<p>where \(f\) is lookups per request. A design that replaces local memory with three serial store round trips has traded a scaling problem for a latency and availability problem: composite availability multiplies across those dependencies, and tail latency compounds. Token-based designs remove the lookup but move cost into revocation: a self-contained token valid for lifetime \(T\) cannot be withdrawn before expiry without a denylist lookup, reintroducing the store for sensitive operations. The hybrid equilibrium — short-lived access tokens, refresh tokens in a store, denylist checked only for high-risk actions — bounds exposure to \(T\) while keeping the hot path lookup-free.</p>
+<p><strong>Second worked example (hypothetical).</strong> A platform serves 40,000 QPS with 8M active sessions of 600 B. A shared session store holds \(8\text{M}\times600\text{ B}=4.8\) GB, about 14.4 GB with three replicas, trivially cache-resident; but if every request performs one lookup, the store absorbs 40,000 ops/s plus writes on login and cart change, needing sharding or clustering well before memory matters. Sensitivity: switching to 10-minute JWTs removes those 40,000 lookups/s and the store's availability from the request path, yet a banned account retains access for up to 10 minutes; shortening \(T\) to 2 minutes cuts exposure fivefold while refresh traffic rises to \(8\text{M}/120\text{ s}\approx67{,}000\) refreshes/s if all sessions refresh eagerly — worse than the lookup design. The optimum sits where refresh rate, revocation risk and store cost balance, typically \(T\) of 5–15 minutes with lazy refresh.</p>
+<p>Edge cases hide in supposedly stateless tiers: local caches that diverge per instance make rate limits and feature flags inconsistent by a factor of \(N\); in-memory queues lose work on deploy; files written to local disk vanish on reschedule; WebSocket and long-poll connections pin clients to instances, so that tier is stateful and needs a presence registry mapping user to gateway, with messages routed rather than broadcast. Clock skew breaks token expiry validation at the margins, and oversized tokens inflate every request header, sometimes exceeding proxy limits. Stateful tiers fail differently: partition rebalancing moves data under load, leader failover pauses writes, and split-brain risks duplicate ownership without fencing.</p>
+<p>Decision rules: default every request/response tier to stateless; concentrate state in purpose-built stores sized by the equations above; treat local cache as disposable and never authoritative; isolate connection-holding tiers behind a registry; choose token lifetime from revocation exposure, not convenience; and reject sticky sessions except as a dated migration step with an exit plan. In an interview, name where each piece of state lives, its size, its lookup rate, and its failure behaviour.</p>
+<p>Migration from stateful to stateless tiers proceeds incrementally: externalise session reads first while still writing locally, dual-read to verify the store, then cut over writes and remove affinity. Load-balancer health checks should reflect dependency health cautiously, since marking every instance unhealthy when a shared store fails converts a partial outage into a total one. Finally, statelessness simplifies compliance and forensics because any instance's logs describe interchangeable behaviour, whereas stateful nodes each hold unique history that must be preserved before termination.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>The Twelve-Factor App, processes and backing services: https://12factor.net/processes</li>
+<li>JSON Web Token, RFC 7519: https://www.rfc-editor.org/rfc/rfc7519</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Stateless = any instance serves any request; state in tokens/shared stores.</li>
@@ -601,7 +640,7 @@ app tier: disposable, autoscaled 20-&gt;80 instances by QPS</code></pre>
 <li>Size and replicate the session store; short-lived tokens + revocation plan.</li>
 </ul></article><nav class='pager'><a href='0033-compression-gzip-brotli-zstd-trade-offs.html'>&larr; Compression: gzip/brotli/zstd trade-offs</a><a class='next' href='0035-vertical-vs-horizontal-scaling.html'>Vertical vs horizontal scaling &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

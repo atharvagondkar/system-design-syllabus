@@ -4,6 +4,9 @@
 <title>Idempotency fundamentals · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,19 +534,48 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="idempotency-fundamentals">Idempotency fundamentals</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Idempotency fundamentals</span></nav><div class='page-meta'>2 · Fundamentals · 1,797 words · ~9 min read</div><article><h1 id="idempotency-fundamentals">Idempotency fundamentals</h1>
 <h2 id="definition">Definition</h2>
 <p>Idempotency is the property that performing an operation multiple times has the same effect as performing it once. An idempotent API accepts a client-supplied idempotency key (or derives one from natural business identity) so that retries — from timeouts, double clicks, queue redelivery, or a load balancer replay — return the original outcome instead of creating a second charge, order, or reservation. It is the standard answer to the fact that networks cannot distinguish 'request never arrived' from 'response was lost'.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A lift button is the everyday version: pressing it five times still summons one lift, because the system records that the request is already registered. Without that memory, every retry is a new intention. The engineering content is entirely in the memory: where the key is stored, how long, what outcome is replayed, and what happens when two copies arrive simultaneously or the first attempt is still in flight.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Client --POST /charge, Idempotency-Key: k--&gt; API
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Client --POST /charge, Idempotency-Key: k</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">API</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">retry (same k)</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">&gt; API</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">Key store: k</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">result</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">first: execute + store</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">replay: return stored result</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">same k, diff payload: reject</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client --POST /charge, Idempotency-Key: k--&gt; API
    retry (same k) --------------------------&gt; API
                                                   |
                                       Key store: k -&gt; result
                                       first: execute + store
                                       replay: return stored result
-                                      same k, diff payload: reject</code></pre>
+                                      same k, diff payload: reject</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>The usual protocol: the client generates a UUID per logical operation and sends it as an Idempotency-Key header, reusing it across retries of that operation only. The server atomically claims the key — typically an INSERT into a table with a unique constraint on (key, account/endpoint) storing a hash of the request payload, a status of in-progress/completed, and eventually the response status and body. A duplicate with the same payload hash returns the stored response; the same key with a different payload is a client bug and should return 422/409 rather than silently replaying. If the first attempt is still running, the duplicate either waits briefly, returns 409 with retry guidance, or returns the in-progress state, depending on how long operations take.</p>
 <p>Storage and retention are capacity decisions. Keys must live at least as long as any retry can plausibly arrive: payment APIs commonly retain 24 hours; queue consumers may need days. At a hypothetical 5,000 writes/s with 24-hour retention that is 432 million rows before expiry — too many for a naive table — so real designs use TTL expiry, partition by day, store keys in a fast KV store with TTL, or scope idempotency to the operations that need it (money movement, order creation) rather than every POST. The claim must be atomic with, or before, the side effect: claiming after charging leaves a crash window where the charge happened but no record exists, and the retry charges again.</p>
@@ -581,6 +613,19 @@ Client ──retry same k1 (timeout)────────────▶ API 
 <p>A partitioned relational table with TTL/drop of old partitions, or a KV store with native TTL. Size it with write rate × retention × record size, and keep the claim operation a single atomic insert.</p>
 <p><strong>Q: Does GET/PUT/DELETE need keys?</strong></p>
 <p>Safe and naturally idempotent methods do not, provided implementations honour the semantics — a DELETE that errors on second call is fine, one that deletes the next item is not. Keys are for POST-style creation and incremental operations.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Idempotency exists because a timeout leaves the client in an undecidable state: the request may never have arrived, may have executed with the response lost, or may still be executing. Retrying is necessary for reliability yet unsafe for non-idempotent effects, so the server must remember outcomes keyed by a client-generated key. Formally, for operation \(f\) and key \(k\), the store maintains a mapping \(k\mapsto(\text{request hash},\text{status},\text{response})\) with transitions absent \(\rightarrow\) in-progress \(\rightarrow\) completed, guarded by an atomic insert so concurrent duplicates cannot both execute: exactly one wins the insert, others observe in-progress and either wait, return a conflict, or poll. Storage cost scales as</p>
+<div class="math-display">\[S = \lambda_{\text{keyed}} \times T_{\text{retention}} \times s_{\text{record}}, \qquad P_{\text{collision}}\approx\frac{n^{2}}{2\cdot2^{b}}\]</div>
+<p>for \(n\) keys of \(b\) bits; with 128-bit random keys collision risk is negligible, whereas sequential or timestamp-derived keys collide across clients and must be scoped per account. Retention must exceed the maximum retry horizon — client retry policy plus queue redelivery plus human replay — because an expired key silently converts a late retry into a fresh execution. The request hash matters equally: reusing a key with a different payload must be rejected, not replayed, or a buggy client receives a success response for an operation never performed.</p>
+<p><strong>Second worked example (hypothetical).</strong> A payments API processes 2,000 charges/s, each keyed, with records of 400 B retained 72 hours. Key-store size is \(2{,}000\times259{,}200\times400\text{ B}\approx207\) GB before replication — large enough to demand TTL expiry, compact records storing response references rather than full bodies, and partitioning by key hash. Sensitivity: cutting retention to 24 hours shrinks storage to about 69 GB but breaks a client that retries after a weekend outage; storing only status and charge ID (120 B) at 72 hours needs about 62 GB and reconstructs the response from the charge record, the better trade. If duplicate rate during an incident reaches 30%, the store absorbs 2,600 lookups/s while executions stay at 2,000/s, so lookup capacity, not execution capacity, must be provisioned for retry storms.</p>
+<p>Edge cases: the first attempt crashes after charging but before recording completion, leaving in-progress forever unless the charge and key record commit in one transaction or a reconciliation job resolves stale in-progress entries against the downstream system; two duplicates arriving simultaneously race unless insertion is atomic; keys generated per retry attempt instead of per logical operation defeat the mechanism entirely; idempotency at the API layer does not protect downstream calls unless the key, or a derived one, propagates to each side effect; and naturally idempotent operations (PUT to a fixed resource, setting a value) still need version checks to avoid lost updates masquerading as safe retries. HTTP semantics help only partly: PUT and DELETE are defined idempotent, POST is not, which is precisely where keys are required.</p>
+<p>Decision rules: require client-generated UUID keys on every non-idempotent POST with side effects, scope keys per account, store request hash plus outcome atomically with the effect where possible, define in-progress behaviour explicitly, retain keys beyond the longest credible retry window, propagate derived keys downstream, and test duplicate, concurrent and crash-mid-operation cases. Measure duplicate rate as a signal of client or network distress.</p>
+<p>Client guidance completes the contract: document that keys must be generated once per logical operation and reused across retries, how long they are retained, and what error a payload mismatch returns. Server metrics should track key reuse rate, in-progress conflicts and stale in-progress age, since each signals a distinct failure class. For queue consumers, derive the idempotency key from the message identity rather than generating a fresh one per delivery, and store processed markers transactionally with the consumer's own state change wherever the datastore allows.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>Stripe idempotent requests documentation: https://docs.stripe.com/api/idempotent_requests</li>
+<li>HTTP semantics, RFC 9110: https://www.rfc-editor.org/rfc/rfc9110</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Retry ambiguity (lost request vs lost response) is why idempotency exists.</li>
@@ -590,7 +635,7 @@ Client ──retry same k1 (timeout)────────────▶ API 
 <li>Propagate keys downstream so the whole chain is retry-safe, not just the edge.</li>
 </ul></article><nav class='pager'><a href='0039-sync-vs-async-communication-patterns.html'>&larr; Sync vs async communication patterns</a><a class='next' href='0041-timeouts-deadlines-and-cancellation-propagation.html'>Timeouts, deadlines and cancellation propagation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

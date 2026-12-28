@@ -4,6 +4,9 @@
 <title>Sync vs async communication patterns · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,38 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="sync-vs-async-communication-patterns">Sync vs async communication patterns</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Sync vs async communication patterns</span></nav><div class='page-meta'>2 · Fundamentals · 894 words · ~4 min read</div><article><h1 id="sync-vs-async-communication-patterns">Sync vs async communication patterns</h1>
 <h2 id="definition">Definition</h2>
 <p>Synchronous communication means the caller blocks (logically, even if threads are non-blocking) until the callee returns a result or an error, so both parties must be available at the same moment and the caller's latency includes the callee's. Asynchronous communication decouples them in time: the caller hands work to a queue, log, or callback registry and continues, while a consumer processes it later. The distinction is about coupling in time and failure, not about threads, HTTP versus messaging products, or whether code uses async/await syntax.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Think of a phone call versus leaving a parcel at a depot. A call gives an immediate answer and immediate knowledge of failure, but ties up both people and fails if the other side is busy. The depot absorbs bursts, survives the recipient being away, and lets many couriers work in parallel, yet the sender no longer knows when, or whether, delivery happened without tracking. Most real systems mix both: accept synchronously, do the slow or fan-out work asynchronously, and expose status for the caller to poll or subscribe to.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Sync:  Caller --request--&gt; Service --response--&gt; Caller (waits, coupled)
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Sync: Caller --request</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Service --response</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">Caller (waits, coupled)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">Async: Caller --event</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Queue/Log</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">Consumer (later, decoupled)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Caller continues; ordering/idempotency become consumer's job</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Sync:  Caller --request--&gt; Service --response--&gt; Caller (waits, coupled)
 Async: Caller --event--&gt; Queue/Log --&gt; Consumer (later, decoupled)
-       Caller continues; ordering/idempotency become consumer's job</code></pre>
+       Caller continues; ordering/idempotency become consumer's job</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Availability multiplies along a synchronous chain. If a request calls three services serially, each 99.9% available, and any failure fails the request, composite availability is roughly 0.999^3 = 99.7%, about 26 hours of downtime a year instead of 8.8. Latency also composes: serial calls add, parallel calls take the maximum plus coordination overhead, and tail latencies compound because a p99 caller often waits on at least one slow downstream. This is why synchronous graphs should be shallow, with deadlines, and why non-essential work (emails, analytics, thumbnailing, notifications) is pushed off the request path.</p>
 <p>Async handoff changes the failure question from 'did it succeed?' to 'will it eventually succeed, how many times, and in what order?' Queues give at-least-once delivery in practice, so consumers must be idempotent; ordering is usually per-partition or per-key, not global. Backlog becomes the key health signal: if arrival rate λ exceeds service rate μ, queue length and therefore delay grow without bound, and the system must shed, scale consumers, or apply backpressure to producers. Async also buys load levelling — a spike is stored rather than rejected — at the cost of staleness and harder end-to-end tracing, which needs correlation IDs carried in message headers.</p>
@@ -580,6 +606,19 @@ async_delay ≈ queue_depth / consumer_throughput</code></pre>
 <p>For the producer, yes: it can accept work while consumers are down. For the end-to-end outcome, only if the backlog drains within the freshness budget; otherwise you have traded errors for silent staleness.</p>
 <p><strong>Q: How do you test async flows?</strong></p>
 <p>Contract tests on message schemas, consumer idempotency tests with duplicate delivery, and end-to-end checks on status transitions and DLQ behaviour, plus load tests that measure drain time after an outage, not just steady-state throughput.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Synchronous and asynchronous communication differ in how latency, availability and failure compose. A synchronous chain of depth \(d\) has latency at least the sum of serial calls and availability at most the product of the callees, \(A_{\text{chain}}=\prod_{i=1}^{d}A_i\), while parallel fan-out takes the maximum latency, so tail behaviour is governed by order statistics: with fan-out \(n\) and per-call p99 latency, the probability at least one call exceeds p99 is \(1-0.99^{n}\), already 63% at \(n=100\). Thread or connection occupancy follows Little's law, \(L=\lambda W\), so slow synchronous callees inflate caller concurrency until pools exhaust — the mechanism behind cascading failure, mitigated by deadlines, bulkheads and circuit breakers. Asynchronous handoff replaces that coupling with queueing: for arrival rate \(\lambda\) and aggregate service rate \(\mu=c\mu_1\) across \(c\) consumers, stability requires \(\rho=\lambda/\mu&lt;1\), mean waiting time in an \(M/M/1\) approximation is</p>
+<div class="math-display">\[W_q=\frac{\rho}{\mu-\lambda}, \qquad L_q=\lambda W_q\]</div>
+<p>so delay diverges as utilisation approaches one, and backlog age, not queue length alone, is the user-visible signal. Ordering and delivery guarantees weaken correspondingly: at-least-once delivery plus consumer idempotency is the practical contract, ordering is per key or partition, and exactly-once end-to-end is achievable only by coupling consumption with transactional state changes.</p>
+<p><strong>Second worked example (hypothetical).</strong> An order API synchronously calls inventory, pricing, fraud and shipping-quote services, each 99.95% available with 40 ms p50 and 300 ms p99. Serial availability is \(0.9995^{4}\approx99.8\%\) and p99 latency compounds toward the sum of slow calls. Moving shipping-quote and fraud enrichment to an asynchronous workflow after accepting the order leaves two synchronous calls (99.9% composite) and returns a pending status; a queue absorbing 3,000 orders/s with consumers processing 50/s each needs \(c&gt;60\) consumers for stability, and at \(c=75\), \(\rho=0.8\), backlog drains after a 10-minute downstream outage at \(\mu-\lambda=750\)/s, clearing a 1.8M-message backlog in 40 minutes. Sensitivity: at \(c=62\), \(\rho\approx0.97\), drain rate falls to 100/s and the same backlog needs five hours — near-saturation queueing punishes small under-provisioning disproportionately.</p>
+<p>Edge cases: synchronous retries without idempotency duplicate side effects and amplify load during outages (retry storms multiply \(\lambda\) precisely when \(\mu\) falls); asynchronous systems hide failure as growing lag, poison messages that block a partition, and out-of-order events that resurrect deleted state; request-reply over queues reintroduces coupling with worse latency; dual writes to a database and a queue without an outbox lose events on crash between the two. Deadlines must propagate synchronously, while correlation IDs must propagate asynchronously, or tracing and debugging collapse.</p>
+<p>Decision rules: keep synchronous graphs shallow (two to three hard dependencies), deadline-bounded, and reserved for answers the caller truly needs now; push notifications, analytics, media processing and fan-out to queues with idempotent consumers, per-key ordering where required, dead-letter handling and backlog-age alerts; provision consumers for \(\rho\le0.7\) at peak so backlogs drain; use the transactional outbox for database-plus-event atomicity; and expose asynchronous status explicitly rather than pretending the operation completed.</p>
+<p>Hybrid patterns deserve explicit naming in designs: accept-and-poll, webhook callback, and streaming responses each place the coupling differently and suit different latency tolerances. Backpressure must be designed end to end, from consumer lag signals through producer throttling, or queues merely move overload into storage. Schema evolution for messages mirrors API versioning, with additive changes and tolerant readers, because messages already queued outlive the deploy that produced them. Load testing should include downstream outage scenarios, verifying that synchronous paths shed load and asynchronous backlogs drain within stated objectives.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>Apache Kafka documentation: https://kafka.apache.org/documentation/</li>
+<li>Amazon SQS developer guide: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/welcome.html</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Sync = coupled in time; availability multiplies, latency adds (serial) or maxes (parallel).</li>
@@ -589,7 +628,7 @@ async_delay ≈ queue_depth / consumer_throughput</code></pre>
 <li>Outbox pattern makes DB commit + event publish atomic without distributed transactions.</li>
 </ul></article><nav class='pager'><a href='0038-durability-vs-availability-vs-consistency-vocabulary.html'>&larr; Durability vs availability vs consistency vocabulary</a><a class='next' href='0040-idempotency-fundamentals.html'>Idempotency fundamentals &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

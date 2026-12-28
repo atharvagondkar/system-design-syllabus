@@ -4,6 +4,9 @@
 <title>DNS: resolution, TTLs, anycast, geo-routing · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,43 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="dns-resolution-ttls-anycast-geo-routing">DNS: resolution, TTLs, anycast, geo-routing</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>DNS: resolution, TTLs, anycast, geo-routing</span></nav><div class='page-meta'>2 · Fundamentals · 1,776 words · ~9 min read</div><article><h1 id="dns-resolution-ttls-anycast-geo-routing">DNS: resolution, TTLs, anycast, geo-routing</h1>
 <blockquote>2.1 Networking &amp; protocols · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>The Domain Name System maps names to records — A/AAAA (IP addresses), CNAME (alias), MX, TXT, SRV — through a hierarchy of root, TLD and authoritative servers, with recursive resolvers caching answers for a time-to-live (TTL). Beyond naming, DNS is a traffic-steering layer: anycast routing, geo/latency-based answers and health-checked failover make it the first load balancer every request meets.</p>
 <h2 id="intuition">Intuition</h2>
 <p>DNS sits in front of everything, so its properties bound your design: caching makes it fast but stale; TTLs trade freshness against load and failover speed; resolver behaviour (often the ISP's or a public resolver, not the user's location) can mislead geo-routing. Treating DNS as mere plumbing misses both a powerful global-traffic tool and a classic outage source.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Client --&gt; Recursive resolver --cache hit--&gt; IP answer
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Client</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Recursive resolver --cache hit</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">IP answer</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">miss</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="206" text-anchor="middle">Root</text>
+<line class="dg-arrow" x1="258" y1="202" x2="306" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">TLD</text>
+<line class="dg-arrow" x1="554" y1="202" x2="602" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="206" text-anchor="middle">Authoritative DNS</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Geo/anycast Health-aware TTL bounds</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">nearest PoP failover staleness</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client --&gt; Recursive resolver --cache hit--&gt; IP answer
                 | miss
                 v
            Root -&gt; TLD -&gt; Authoritative DNS
@@ -546,7 +578,7 @@
               +---------------+---------------+
               v               v               v
           Geo/anycast     Health-aware    TTL bounds
-          nearest PoP     failover        staleness</code></pre>
+          nearest PoP     failover        staleness</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Resolution path for <code>api.example.com</code>:</p>
 <pre><code>client -&gt; stub resolver -&gt; recursive resolver (cache check)
@@ -564,10 +596,37 @@ Health-checked failover   withdraw record/IP when endpoint unhealthy</code></pre
 <p>DNS also carries service discovery (SRV), email authentication (SPF/DKIM/DMARC in TXT), certificate validation (CAA records) and increasingly HTTPS/SVCB records advertising HTTP/3 and connection parameters.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
 <p>Hypothetical global API in three regions (us, eu, apac), latency-based routing, TTL 60 s. A user in Frankfurt queries via a resolver that supports client-subnet: authoritative DNS returns the eu endpoint (RTT ~15 ms vs ~90 ms to us). Region eu fails health checks: records withdrawn, new resolutions return us within ~60 s plus resolver slack; existing connections die and clients reconnect to the new answer. Design consequences: failover RTO via DNS is minutes, not seconds — acceptable for region loss, too slow for AZ loss, which is handled by load balancers inside the region. Lowering TTL to 10 s pre-emptively before a planned migration, then raising it after, is the standard manoeuvre.</p>
-<pre><code>user -&gt; resolver -&gt; authoritative DNS (latency/geo/health aware)
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Worked example (hypothetical)" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">user</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">resolver</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="35" text-anchor="middle">authoritative DNS</text>
+<text class="dg-text" x="726" y="52" text-anchor="middle">(latency/geo/health aware)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">eu endpoint (healthy, nearest)</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">us endpoint (failover)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="300" text-anchor="middle">client</text>
+<line class="dg-arrow" x1="258" y1="296" x2="306" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">regional LB</text>
+<line class="dg-arrow" x1="554" y1="296" x2="602" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="276" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="300" text-anchor="middle">service fleet</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>user -&gt; resolver -&gt; authoritative DNS (latency/geo/health aware)
                         |-&gt; eu endpoint (healthy, nearest)
                         |-&gt; us endpoint (failover)
-client -&gt; regional LB -&gt; service fleet</code></pre>
+client -&gt; regional LB -&gt; service fleet</code></pre></details></figure>
 <p>Capacity note (hypothetical): 100M daily users, average 20 resolutions/day after caching ≈ 23k queries/s to authoritative infrastructure — anycast DNS providers absorb this trivially; self-hosting authoritative DNS is rarely justified.</p>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Mechanism</th><th>Failover speed</th><th>Precision</th><th>Caveat</th></tr></thead><tbody>
@@ -597,6 +656,18 @@ client -&gt; regional LB -&gt; service fleet</code></pre>
 <p>A: Set cache TTLs in runtimes; otherwise failover never reaches long-lived services.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>DNS security and correctness details round out the picture. DNSSEC signs records so resolvers can verify authenticity, protecting against cache-poisoning redirection, at the cost of larger responses and key-management complexity; adoption is partial, so it complements rather than replaces TLS certificate validation. Negative caching matters operationally: NXDOMAIN answers are cached for the SOA negative TTL, so a record created moments after a failed lookup may remain invisible until that cache expires — a classic "I added the record but it does not resolve" incident. Wildcard records simplify subdomain fleets but can mask typos and complicate certificate issuance. For internal service discovery, DNS-based approaches (headless services, SRV records) are simple but inherit TTL staleness during deploys and scaling events; client-side load balancing with a real registry reacts faster. Choosing between them is again a freshness-versus-simplicity trade, and stating the expected staleness window makes the choice defensible either way in an interview.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>DNS load and staleness both derive from the TTL. A resolver serving \(C\) clients who each need a name refreshed once per TTL generates authoritative query rate roughly \(\frac{C}{\text{TTL}}\) in the worst case, but shared recursive resolvers collapse this: what matters is the number of distinct resolver caches, not end clients, so a popular name with TTL 300 s behind 50,000 active resolvers produces only about 167 queries/s to the authoritative servers. The same TTL bounds staleness: after a record change, the fraction of resolvers still holding the old answer decays roughly linearly over one TTL period, since cache ages are spread uniformly, so half the traffic moves within \(\text{TTL}/2\) and the tail lingers to the full TTL — longer where resolvers clamp minimum TTLs or clients pin answers. Failover time via DNS is therefore detection time plus a TTL-scale tail, never the detection time alone.</p>
+<div class="math-display">\[Q_{\text{auth}} \approx \frac{N_{\text{resolvers}}}{\text{TTL}}, \qquad F_{\text{stale}}(t) \approx 1 - \frac{t}{\text{TTL}} \ \text{for } 0 \le t \le \text{TTL}\]</div>
+<p>Anycast changes the mechanism from answer-steering to routing-steering. The same IP prefix is announced via BGP from many sites; each client's packets follow the routing system's notion of nearest, which is topological and policy-driven, not geographic — a client may land on a farther site because its provider's peering prefers that path. Failover is prefix withdrawal and BGP reconvergence, typically seconds to minutes, with no TTL tail, which is why anycast fronts DNS and CDN ingress. The cost is flow pinning: a route change mid-connection delivers packets to a site that has never seen the TCP state, breaking the connection, so anycast suits short or stateless exchanges and connection-terminating edges that can re-establish state, not long-lived stateful sessions to a specific backend.</p>
+<p><strong>Second worked example (hypothetical).</strong> Consider a hypothetical global API with 80 million daily users, latency-based routing across four regions, TTL 60 s. Assume 60,000 distinct recursive resolvers actively cache the name; authoritative load is about \(60{,}000/60 = 1{,}000\) queries/s, trivial for a managed anycast DNS provider. Now plan a region evacuation: lowering TTL to 10 s a day ahead raises authoritative load to 6,000 queries/s — still trivial — and bounds the stale tail near 10 s for compliant resolvers, but a measured fraction of resolvers enforce minimum TTLs of 60–300 s regardless, so realistically perhaps 90% of traffic shifts within a minute and the last few percent trickle over five minutes. Sensitivity: raising TTL to 3,600 s for stability would cut authoritative load to under 20 queries/s while making emergency evacuation an hour-scale event; the trade is quantified entirely by which failure you fear more. Geo-routing precision adds a second sensitivity: without EDNS Client Subnet, answers key on resolver location, and users of distant public resolvers can be sent to the wrong continent, adding 100 ms or more to every connection until the cache expires.</p>
+<p>Edge cases are numerous and operational. Negative caching means a name queried before its record existed stays NXDOMAIN for the SOA negative TTL, delaying launches. CNAME chains add a resolution step per hop and cannot sit at the zone apex, forcing provider-specific ALIAS records. DNS responses exceeding UDP limits truncate and retry over TCP, and middleboxes that mishandle EDNS or large responses cause mysterious resolution failures for some networks only. Cache poisoning against non-validating resolvers redirects traffic wholesale, which DNSSEC mitigates where validation is enabled, at the cost of larger signed responses and key-rollover discipline. Internal service discovery over DNS inherits all of this: during rapid scaling, TTL staleness sends clients to terminated instances, so health-aware registries or client-side load balancing are preferred where churn is high.</p>
+<p>Decision rules: choose TTL by the failover time you can tolerate, then check authoritative load stays sane — usually 60–300 s for service records. Lower TTL well before planned migrations, at least one old-TTL period ahead, and raise it afterwards. Use anycast for stateless edge ingress and DNS itself; use health-checked DNS or global load balancing for region failover, accepting minute-scale convergence. Enable EDNS Client Subnet-aware providers when geo precision matters, weighing the privacy cost. Run multi-provider DNS for names whose loss is existential, and monitor resolution success from outside your own network, since DNS failure is invisible from inside.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>RFC 1034, Domain Names — Concepts and Facilities: https://www.rfc-editor.org/rfc/rfc1034.html</li>
+<li>RFC 7871, Client Subnet in DNS Queries: https://www.rfc-editor.org/rfc/rfc7871.html</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Resolution: stub → recursive (cached) → root → TLD → authoritative.</li>
@@ -606,7 +677,7 @@ client -&gt; regional LB -&gt; service fleet</code></pre>
 <li>Lower TTL before migrations; multi-provider DNS for critical names.</li>
 </ul></article><nav class='pager'><a href='0019-client-server-model-and-request-lifecycle.html'>&larr; Client–server model and request lifecycle</a><a class='next' href='0021-tcp-vs-udp-reliability-ordering-head-of-line-blocking.html'>TCP vs UDP: reliability, ordering, head-of-line blocking &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

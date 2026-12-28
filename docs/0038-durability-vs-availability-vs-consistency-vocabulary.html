@@ -4,6 +4,9 @@
 <title>Durability vs availability vs consistency vocabulary · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="durability-vs-availability-vs-consistency-vocabulary">Durability vs availability vs consistency vocabulary</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Durability vs availability vs consistency vocabulary</span></nav><div class='page-meta'>2 · Fundamentals · 1,686 words · ~8 min read</div><article><h1 id="durability-vs-availability-vs-consistency-vocabulary">Durability vs availability vs consistency vocabulary</h1>
 <blockquote>2.2 Performance concepts · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Three distinct guarantees are routinely conflated. <strong>Durability</strong>: acknowledged data is not lost, despite failures (measured as probability of loss, or RPO). <strong>Availability</strong>: the system responds successfully to requests within a latency bound (measured in nines / error budget). <strong>Consistency</strong>: reads reflect writes according to a stated model — strong/linearisable (reads see the latest completed write), read-your-writes, monotonic reads, or eventual (replicas converge if writes stop).</p>
 <h2 id="intuition">Intuition</h2>
 <p>Each guarantee is bought with different mechanisms and they trade against each other. Durability comes from replication and backups; availability from redundancy and failover; strong consistency from coordination. A system can be highly durable but unavailable (data safe on disk, service down), available but inconsistent (replicas answering with stale data during a partition), or consistent but unavailable (refusing writes to avoid divergence). Precise vocabulary is what lets a design state which combination each operation gets.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Durability:    acked write survives disk/node loss (replication, backup)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Durability: acked write survives disk/node loss (replication, backup)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Availability: request succeeds now (redundancy, failover)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Consistency: read sees latest write (quorum, linearizability)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Choose per operation: payments strict, like-counts eventual.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Durability:    acked write survives disk/node loss (replication, backup)
 Availability:  request succeeds now (redundancy, failover)
 Consistency:   read sees latest write (quorum, linearizability)
-Choose per operation: payments strict, like-counts eventual.</code></pre>
+Choose per operation: payments strict, like-counts eventual.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>CAP theorem frames one slice: during a network partition, a system must choose consistency (reject/queue operations to avoid divergence) or availability (serve possibly stale/divergent data). Outside partitions, the everyday trade is latency vs consistency (PACELC: else, latency vs consistency): synchronous cross-region replication buys consistency/durability with write latency.</p>
 <p>Mechanisms per guarantee:</p>
@@ -598,6 +615,19 @@ one system, three guarantee profiles, chosen per operation</code></pre>
 <p>A: Probability model over erasure-coded fragments across devices/AZs; distinct from availability nines.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Real systems also expose these guarantees through APIs, and the exposure design matters. Consistency tokens let clients request read-your-writes or bounded staleness explicitly; session guarantees are usually the right default for user-facing reads. Durability acknowledgements should be honest: a write acknowledged before replication must not be described as durable, and clients performing financial operations need to know which acknowledgement level they received. Availability behaviour under overload — fast rejection with retry guidance versus queueing — is part of the contract too. Testing these guarantees requires fault injection: kill replicas during writes and verify no acknowledged data vanished, partition the network and observe which side serves traffic, restore backups and measure actual RPO and RTO. Interviewers reward candidates who describe verification, because guarantees that are never tested degrade silently as systems evolve. The vocabulary, the per-operation profile, and the test story together form a complete answer: what is promised, where, and how anyone knows the promise holds.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The three guarantees are bought with different mechanisms and quantified in different units, which is why conflating them produces incoherent designs. Durability is a probability that acknowledged data survives over a stated horizon, driven by replica count and failure independence: if one copy is lost with annual probability \(p\) and \(R\) copies fail independently, loss probability is roughly \(p^{R}\), which is how object stores claim eleven nines — but correlated loss (account deletion, software bug replicating corruption, same-region disaster) sets a floor no replica count crosses, hence backups in separate accounts and point-in-time recovery. Availability is a request success ratio over a window. Consistency is a contract about which writes a read may observe, formalised from linearizability (every operation appears atomic at some instant between invocation and response) down through read-your-writes, monotonic reads, and eventual convergence. Quorum systems connect the three: with \(N\) replicas, write quorum \(W\) and read quorum \(R\),</p>
+<div class="math-display">\[W+R&gt;N \;\Rightarrow\; \text{read and write quorums intersect, so reads can see the latest write}\]</div>
+<p>while \(W\) also sets durability (acknowledge after \(W\) copies) and availability under failure (writes proceed while \(N-W+1\) nodes are down). Raising \(W\) to \(N\) maximises durability and consistency but makes write availability the product of all nodes; lowering \(W\) to 1 maximises availability and latency while risking loss of acknowledged writes. CAP sharpens the partition case: when messages cannot flow, a system cannot both answer every request and guarantee linearizable reads, so it must refuse or go stale; PACELC adds that even without partitions, synchronous replication trades latency for consistency on every operation.</p>
+<p><strong>Second worked example (hypothetical).</strong> A ledger store uses \(N=3\) across three AZs. With \(W=2,R=2\), writes survive one AZ loss, reads intersect the write quorum, and write latency is the second-fastest AZ acknowledgement, hypothetically 8 ms. Sensitivity: \(W=3\) makes acknowledged writes survive two losses but write availability falls to the product of three AZs and latency becomes the slowest acknowledgement, hypothetically 25 ms at p99; \(W=1\) cuts latency to the local AZ at 2 ms and tolerates two failures, yet a crash before asynchronous replication loses acknowledged payments — unacceptable for a ledger, fine for like-counts. The same store can therefore serve both workloads only by exposing per-operation quorum settings, with payments at \(W=2\) or \(3\) and counters at \(W=1\) with eventual repair.</p>
+<p>Edge cases: durability claims that ignore operator error and ransomware, where replicas faithfully replicate deletions; availability achieved by serving stale data that violates a consistency promise users relied on; read-your-writes broken by load-balancer routing to a lagging replica immediately after a write; clock-based last-writer-wins discarding causally later writes under skew; and backups counted as durability while restore time makes availability during recovery effectively zero. Vocabulary failures in incident reviews — calling data loss an availability issue — hide which mechanism failed.</p>
+<p>Decision rules: specify each guarantee separately per operation with numbers — loss probability or RPO for durability, nines and latency bound for availability, named consistency model for reads; choose quorums from the failure count that must be tolerated; place replicas across failure domains and keep an isolated backup for correlated loss; default money and inventory to strong consistency with \(W+R&gt;N\), social and telemetry data to eventual; and state partition behaviour explicitly before an interviewer asks.</p>
+<p>Testing each guarantee needs different fault injection: kill nodes during writes to verify durability claims, partition replicas to observe consistency behaviour, and measure request success throughout to score availability honestly. Client libraries should surface which guarantee each call received, since silently downgrading consistency during a partition surprises callers more than an explicit error. Documentation that names the model per endpoint — linearizable, read-your-writes, eventual — prevents consumers from assuming stronger semantics than the system provides, which is the commonest source of production anomalies in replicated stores.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>Brewer's CAP conjecture and Gilbert–Lynch proof: https://dl.acm.org/doi/10.1145/564585.564601</li>
+<li>Amazon Dynamo paper (SOSP 2007): https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Durability = data not lost (RPO); availability = responds (nines); consistency = reads reflect writes (model).</li>
@@ -607,7 +637,7 @@ one system, three guarantee profiles, chosen per operation</code></pre>
 <li>State staleness bounds and conflict policy for eventual paths.</li>
 </ul></article><nav class='pager'><a href='0037-availability-maths-nines-composite-availability.html'>&larr; Availability maths: nines, composite availability</a><a class='next' href='0039-sync-vs-async-communication-patterns.html'>Sync vs async communication patterns &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

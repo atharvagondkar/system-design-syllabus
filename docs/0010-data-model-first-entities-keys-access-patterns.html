@@ -4,6 +4,9 @@
 <title>Data model first: entities, keys, access patterns · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,21 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="data-model-first-entities-keys-access-patterns">Data model first: entities, keys, access patterns</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 1 · Interview method &amp; communication &rsaquo; <span>Data model first: entities, keys, access patterns</span></nav><div class='page-meta'>1 · Interview method &amp; communication · 1,866 words · ~9 min read</div><article><h1 id="data-model-first-entities-keys-access-patterns">Data model first: entities, keys, access patterns</h1>
 <blockquote>1.2 Estimation &amp; API design · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Data-model-first design means listing entities, their keys and relationships, and the top access patterns (queries with their frequency and latency needs) <strong>before</strong> choosing a database. The access patterns determine partitioning, indexing and denormalisation; the database brand is the last decision, justified by how it serves those patterns.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Databases differ less in features than in which access pattern they make cheap. A relational store makes ad-hoc joins cheap and hot-key writes expensive; a partitioned key-value store makes single-key lookups at huge scale cheap and joins impossible. If you name the product ("use Cassandra") before the queries, you are guessing. If you write the queries first, the store often chooses itself — and the interviewer can follow the derivation.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Access patterns first
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Access patterns first</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">get user by id | list posts by author | search by term</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">PK lookup (author_id, ts) index inverted index</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Entities + keys chosen to make hot queries cheap</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Access patterns first
   get user by id | list posts by author | search by term
         |                 |                       |
         v                 v                       v
    PK lookup        (author_id, ts) index     inverted index
         +-----------------+-----------------------+
                           v
-        Entities + keys chosen to make hot queries cheap</code></pre>
+        Entities + keys chosen to make hot queries cheap</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Method:</p>
 <pre><code>1. Entities + attributes (only fields the product needs)
@@ -568,10 +585,27 @@ denormalise when read:write ratio and latency target justify copies</code></pre>
 <p>ID generation is part of the model: auto-increment leaks volume and serialises inserts; UUIDs are uncoordinated but random (index fragmentation); time-ordered IDs (ULID/Snowflake-style: timestamp + worker + sequence) sort by creation and shard cleanly.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
 <p>Hypothetical photo app: entities User, Photo, Follow, Like. Patterns (hypothetical): profile by user_id (50k QPS), user's photos newest-first (30k), photo by id (80k), followers list (5k), like count (20k, stale ok).</p>
-<pre><code>users:   PK user_id | name, avatar_url, follower_count (async-maintained)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Worked example (hypothetical)" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">users: PK user_id | name, avatar_url, follower_count (async-maintained)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">photos: PK photo_id | owner_id, urls, created_at, like_count (sharded counter)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">photos_by_user: PK (user_id, created_at desc)</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">photo_id [denormalised index]</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">follows: PK (follower_id, followee_id); reverse index for followers list</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>users:   PK user_id | name, avatar_url, follower_count (async-maintained)
 photos:  PK photo_id | owner_id, urls, created_at, like_count (sharded counter)
 photos_by_user: PK (user_id, created_at desc) -&gt; photo_id   [denormalised index]
-follows: PK (follower_id, followee_id); reverse index for followers list</code></pre>
+follows: PK (follower_id, followee_id); reverse index for followers list</code></pre></details></figure>
 <p>Partition photos_by_user by user_id: a celebrity's photo list is one hot partition for reads — served via cache, since reads are cacheable and writes are rare. Like counts use sharded counters (photo_id, shard 0..15) summed and cached, because one viral photo would otherwise serialise 10k increments/s on a row. Store choice follows: key-value/wide-column fits single-key patterns at 100k+ QPS; a relational store fits if scale were 100x smaller and joins (mutual friends) mattered.</p>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Approach</th><th>Strength</th><th>Weakness</th></tr></thead><tbody>
@@ -602,6 +636,23 @@ follows: PK (follower_id, followee_id); reverse index for followers list</code><
 <p>A: Adjacency lists partitioned by user, both directions materialised if both are queried; graph DB only for deep traversals.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Two further modelling decisions repay attention. First, deletion and lifecycle: soft deletes (tombstone flag plus purge job) preserve audit and undo but complicate uniqueness constraints and inflate indexes; hard deletes are simpler but make recovery and compliance queries harder. Decide per entity, and model retention explicitly — a messages table growing 4 TB/day needs a partition-drop or tiering story, not a DELETE job scanning petabytes. Second, multi-tenancy: a tenant_id leading the partition key gives isolation, per-tenant limits and easy data export/deletion, at the cost of hot tenants skewing partitions. Relatedly, derived data (counts, feeds, search documents) should be modelled as rebuildable projections of a source of truth, with a stated rebuild procedure and lag budget. If a projection cannot be rebuilt from primary data or an event log, it has silently become a second source of truth, and every future migration inherits that ambiguity. Naming the source of truth per entity is a one-sentence habit that prevents a class of consistency arguments later.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="partition-mathematics-cardinality-skew-and-scatter-gather">Partition mathematics: cardinality, skew and scatter-gather</h3>
+<p>A partition key succeeds when load spreads evenly and the dominant query touches one partition. If traffic distributes over \(P\) partitions with the hottest receiving fraction \(p_{\max}\), then sustainable throughput is capped at \(\mu_{\text{partition}} / p_{\max}\), regardless of fleet size. Uniform keys give \(p_{\max} \approx 1/P\) and near-linear scaling; a celebrity key carrying \(5\%\) of reads caps the system at twenty times one partition's throughput even with thousands of partitions provisioned. Cardinality alone does not save you — a key can have millions of distinct values while access concentrates on a handful — so estimate the access distribution, not just the value count. The dual cost is scatter-gather: a query without the partition key fans out to all \(P\) partitions, inheriting the slowest tail. Modelling is choosing, per pattern, between concentration and fan-out.</p>
+<p>Denormalisation has an equally explicit balance. Maintaining \(c\) copies of a field costs \(c\) writes per update and risks \(c\) chances of divergence, while saving a join or lookup on each of \(R\) reads per write:</p>
+<div class="math-display">\[\text{denormalise if} \quad R \times \text{cost}_{\text{lookup saved}} \;&gt;\; c \times \text{cost}_{\text{copy write}} + \text{cost}_{\text{staleness}}.\]</div>
+<p>At a read-to-write ratio of \(400{:}1\), copying an author's display name into every post is obviously profitable; if the name changes hourly and is read twice per change, the same copy is a liability. The inequality, evaluated with the pattern table's QPS column, is the whole argument.</p>
+<h3 id="second-worked-example-and-sensitivity-hypothetical">Second worked example and sensitivity (hypothetical)</h3>
+<p>Hypothetical ride-hailing data model: patterns are fetch rider profile (\(30{,}000\) QPS), list a rider's recent trips (\(8{,}000\) QPS), fetch trip by ID (\(25{,}000\) QPS), find drivers near a point updating every 4 seconds (\(200{,}000\) location writes/s from \(800{,}000\) online drivers), and match requests peaking at \(5{,}000\)/s in one city during rain. Partitioning trips by rider ID serves the first two patterns from single partitions and keeps each rider's history co-located, but trip-by-ID then needs a secondary index or a denormalised trips-by-id table, doubling trip writes — cheap at these rates. Driver location is the sensitive term: partitioning by geohash cell concentrates downtown cells at peak hour, so a cell receiving \(2\%\) of location writes absorbs \(4{,}000\) writes/s on one partition while rural cells idle. Sensitivity: lengthening the location interval from 4 to 10 seconds cuts writes to \(80{,}000\)/s and eases hot cells proportionally, at the cost of staler matching; splitting hot cells adaptively keeps freshness but complicates the matching query's neighbour search. Choosing the interval and cell size from the write-rate arithmetic, rather than from habit, is the modelling skill on display.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Unbounded partition growth is the classic slow failure: keying messages by conversation works until one group chat accumulates tens of millions of rows in a single partition, exceeding size limits and making compaction and repair of that partition a cluster-wide event; bucketing by time period bounds partition size at the cost of multi-bucket reads for long histories. Secondary indexes fail quietly at scale when a low-cardinality indexed value, such as a status flag, concentrates writes and reads onto few index partitions. Tombstones from deletes accumulate in log-structured stores and slow reads until compaction purges them, so delete-heavy models need explicit lifecycle design. Cross-entity invariants — a booking and its payment, an order and its inventory decrement — cannot be enforced by key design alone; they need transactions within a partition boundary, which argues for co-locating entities that must change atomically, or a saga with compensating actions when they cannot be. Finally, modelling only today's patterns guarantees a painful backfill when tomorrow's pattern arrives, because building a new denormalised table over petabytes while serving traffic is a migration project, not a schema tweak.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<p>List access patterns with QPS, latency, and consistency before naming any store, and let the top three patterns by load choose the partition and sort keys. Require the partition key to match the dominant query's equality filter, estimate \(p_{\max}\) under skew rather than assuming uniformity, and bucket or shard any key expected to exceed roughly a tenth of total traffic or a few hundred megabytes per partition. Denormalise when the read-to-write ratio clears the copy-cost inequality with margin, and name the rebuild procedure for every derived copy. Co-locate data that must transact together; accept eventual consistency and reconciliation everywhere else. If a proposed model cannot state, per pattern, which partition is touched and what saturates first at \(10\times\), it is a diagram, not a data model.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>Amazon DynamoDB Developer Guide, NoSQL design and data modelling: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-modeling-nosql.html</li>
+<li>PostgreSQL Documentation, Indexes: https://www.postgresql.org/docs/current/indexes.html</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Entities → keys → access patterns (QPS, latency, consistency) → store.</li>
@@ -611,7 +662,7 @@ follows: PK (follower_id, followee_id); reverse index for followers list</code><
 <li>Hot counters shard; monotonic keys hotspot; time-ordered IDs sort and shard.</li>
 </ul></article><nav class='pager'><a href='0009-api-design-endpoints-pagination-idempotency-keys.html'>&larr; API design: endpoints, pagination, idempotency keys</a><a class='next' href='0011-high-level-design-walkthrough-request-lifecycle-narration.html'>High-level design walkthrough: request lifecycle narration &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#partition-mathematics-cardinality-skew-and-scatter-gather'>Partition mathematics: cardinality, skew and scatter-gather</a><a class='toc-3' href='#second-worked-example-and-sensitivity-hypothetical'>Second worked example and sensitivity (hypothetical)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

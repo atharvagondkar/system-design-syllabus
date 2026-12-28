@@ -4,6 +4,9 @@
 <title>TCP vs UDP: reliability, ordering, head-of-line blocking · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,38 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="tcp-vs-udp-reliability-ordering-head-of-line-blocking">TCP vs UDP: reliability, ordering, head-of-line blocking</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>TCP vs UDP: reliability, ordering, head-of-line blocking</span></nav><div class='page-meta'>2 · Fundamentals · 1,831 words · ~9 min read</div><article><h1 id="tcp-vs-udp-reliability-ordering-head-of-line-blocking">TCP vs UDP: reliability, ordering, head-of-line blocking</h1>
 <blockquote>2.1 Networking &amp; protocols · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>TCP provides a reliable, ordered byte stream over IP: connection handshake, sequence numbers, acknowledgements, retransmission of lost segments, flow control (receiver window) and congestion control (sender window). UDP provides unreliable, unordered datagrams with minimal header: no handshake, no retransmission, no ordering — the application decides what reliability it needs.</p>
 <h2 id="intuition">Intuition</h2>
 <p>TCP's guarantees are exactly right when every byte matters and order matters — web pages, API calls, file transfer. They are exactly wrong when timeliness beats completeness: a retransmitted video frame arriving 200 ms late is useless, and TCP's in-order delivery makes fresh data wait behind it (head-of-line blocking). Choosing between them is choosing which failure you prefer: delay or loss.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>TCP:  [seg1][seg2 X lost][seg3] --&gt; receiver waits, retransmit
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">TCP: [seg1][seg2 X lost][seg3]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">receiver waits, retransmit</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">ordered byte stream; loss stalls everything behind it (HOL)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">UDP: [dgram1][dgram2 X][dgram3]</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">app uses 1 and 3 now</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">no order/reliability; app adds only what it needs (QUIC, DNS)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>TCP:  [seg1][seg2 X lost][seg3] --&gt; receiver waits, retransmit
       ordered byte stream; loss stalls everything behind it (HOL)
 
 UDP:  [dgram1][dgram2 X][dgram3] --&gt; app uses 1 and 3 now
-      no order/reliability; app adds only what it needs (QUIC, DNS)</code></pre>
+      no order/reliability; app adds only what it needs (QUIC, DNS)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>TCP mechanics that matter for design:</p>
 <pre><code>Handshake: SYN, SYN-ACK, ACK = 1 RTT before data (TCP Fast Open can piggyback)
@@ -591,6 +614,31 @@ QUIC: stream A stalls on its loss; stream B unaffected</code></pre>
 <p>A: Middleboxes/NATs pass UDP; new transport protocols get blocked. UDP is the deployable substrate.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Bufferbloat is the TCP pathology worth naming: oversized buffers in routers and endpoints let queues grow until latency reaches seconds while throughput looks healthy, destroying interactive performance on otherwise fast links. Modern congestion controls (BBR and similar) estimate bottleneck bandwidth and round-trip propagation delay directly, pacing packets to keep queues short, and active queue management (fq_codel, ECN marking) signals congestion before buffers fill. For application design the lessons are concrete: set sensible socket buffer sizes, prefer pacing over bursting large writes, and measure latency under load rather than idle ping. UDP-based protocols inherit the obligation to implement congestion control themselves; QUIC does, with per-connection controllers comparable to TCP's. Finally, MTU and fragmentation matter for UDP: datagrams larger than the path MTU fragment at IP layer, and losing one fragment loses the whole datagram, so media and QUIC implementations cap packet sizes around 1200 bytes to stay safely below typical MTUs.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="the-window-is-the-real-speed-limit">The window is the real speed limit</h3>
+<p>TCP throughput is governed by two independent windows, and conflating them produces bad capacity estimates. The receiver window \(rwnd\) is flow control: bytes the receiver's buffer can still accept. The congestion window \(cwnd\) is the sender's estimate of what the path can carry without loss or excessive queueing. Bytes in flight may not exceed \(\min(rwnd, cwnd)\), and those bytes take one round-trip time \(R\) to be acknowledged and replaced, so steady-state throughput obeys</p>
+<div class="math-display">\[T \le \frac{\min(rwnd, cwnd)}{R}, \qquad \text{BDP} = B \times R\]</div>
+<p>where \(B\) is bottleneck bandwidth. Saturating a link therefore requires a window at least equal to the bandwidth-delay product; anything smaller leaves the pipe partly empty no matter how fast the endpoints are. This is why window scaling (the TCP option that lifts the original 64 KiB field limit) mattered: without it, a 100 ms path caps near \(65536 \times 8 / 0.1 \approx 5.2\) Mbit/s. Congestion control then decides how \(cwnd\) evolves. Loss-based algorithms such as CUBIC grow the window until loss, then back off multiplicatively, producing a sawtooth whose average sits below the peak. The classic Mathis result for a long-lived flow under random loss probability \(p\) with segment size \(MSS\) is approximately</p>
+<div class="math-display">\[T \approx \frac{MSS}{R \sqrt{p}} \times C\]</div>
+<p>with \(C\) near 1.2 depending on the variant. The square root is the design-relevant part: throughput collapses with the square root of loss, so a path with 1% loss is not 1% slower, it can be an order of magnitude slower than the same path lossless. BBR-style controllers instead estimate bottleneck bandwidth and minimum RTT directly and pace packets at that rate.</p>
+<p>Head-of-line blocking is also quantitative: with \(n\) packets per window and independent loss probability \(p\), the chance some loss stalls delivery is \(1-(1-p)^n\). At \(p = 0.01\) and \(n = 100\) that is about 63%, so on a 1%-loss path most windows contain a stall, and every message queued behind the lost segment waits at least until fast retransmit (roughly one extra RTT after three duplicate ACKs) or the retransmission timeout if the tail of the window was lost.</p>
+<h3 id="second-worked-example-hypothetical-sensitivity-to-loss-and-rtt">Second worked example (hypothetical): sensitivity to loss and RTT</h3>
+<p>Hypothetical: a backup client moves data over a 500 Mbit/s path, \(MSS = 1460\) bytes. With \(R = 40\) ms and \(p = 10^{-4}\), the Mathis bound gives roughly \(1460 \times 8 / (0.04 \times 0.01) \approx 29\) Mbit/s per flow — nowhere near the link rate. Raising loss to \(p = 10^{-2}\) drops the bound to about 2.9 Mbit/s; halving RTT to 20 ms doubles both figures. The sensitivities are the lesson: throughput scales as \(1/R\) and \(1/\sqrt{p}\), so moving the endpoint closer (smaller \(R\)) or fixing a lossy hop beats buying bandwidth. Parallel flows multiply aggregate throughput roughly linearly until the bottleneck saturates, which is why transfer tools open many connections.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Several failures hide inside "TCP is reliable". Reliability ends at the receiving kernel buffer, not at the application: data ACKed by TCP can still be lost if the process crashes before reading it, so durable delivery needs application acknowledgements. A half-open connection (peer rebooted, NAT mapping expired) can look healthy for hours until a write or keepalive probes it; idle connections therefore need keepalives or application heartbeats with deadlines. Zero-window probes and persist timers handle a receiver that stops reading, but a slow consumer still pins sender memory proportional to \(rwnd\). On the UDP side, the dangerous edge is amplification and reflection: a small spoofed request eliciting a large response makes your service a DDoS weapon, so UDP services need response-size discipline and source validation. Fragmentation is the other trap: a datagram split into \(k\) IP fragments survives with probability \((1-p)^k\), so large datagrams on lossy paths fail disproportionately; cap datagrams near 1200 bytes.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If a late byte is worth less than a missing byte (media, game state, telemetry), use UDP and add sequence numbers plus a jitter or staleness policy; never let retransmission delay fresh data.</li>
+<li>If every byte must arrive exactly once in order, use TCP (or QUIC streams) and put idempotency above it, because transport reliability does not survive process crashes.</li>
+<li>Check \(\min(rwnd, cwnd) \ge B \times R\) before blaming bandwidth; on long-fat paths, enable window scaling and autotuning first.</li>
+<li>Treat loss above roughly 0.1% on a bulk TCP path as a throughput incident, not noise, given the \(1/\sqrt{p}\) penalty.</li>
+<li>Any custom UDP protocol must implement congestion control and pacing; uncontrolled sending is both harmful and likely to be throttled.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc9293">RFC 9293: Transmission Control Protocol</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc768">RFC 768: User Datagram Protocol</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>TCP: reliable ordered stream, 1 RTT setup, congestion+flow control, HOL blocking.</li>
@@ -600,7 +648,7 @@ QUIC: stream A stalls on its loss; stream B unaffected</code></pre>
 <li>QUIC = UDP + per-stream reliability + TLS 1.3 in 1 RTT.</li>
 </ul></article><nav class='pager'><a href='0020-dns-resolution-ttls-anycast-geo-routing.html'>&larr; DNS: resolution, TTLs, anycast, geo-routing</a><a class='next' href='0022-http-1-1-vs-http-2-vs-http-3-quic.html'>HTTP/1.1 vs HTTP/2 vs HTTP/3 (QUIC) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#the-window-is-the-real-speed-limit'>The window is the real speed limit</a><a class='toc-3' href='#second-worked-example-hypothetical-sensitivity-to-loss-and-rtt'>Second worked example (hypothetical): sensitivity to loss and RTT</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Vertical vs horizontal scaling · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,36 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="vertical-vs-horizontal-scaling">Vertical vs horizontal scaling</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Vertical vs horizontal scaling</span></nav><div class='page-meta'>2 · Fundamentals · 1,585 words · ~8 min read</div><article><h1 id="vertical-vs-horizontal-scaling">Vertical vs horizontal scaling</h1>
 <blockquote>2.2 Performance concepts · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Vertical scaling (scale up)</strong> adds resources to one machine: more CPU, RAM, faster disks, bigger network. <strong>Horizontal scaling (scale out)</strong> adds machines and distributes load across them. Vertical scaling preserves single-node simplicity (no distribution, no partitioning) until hardware limits or cost curves bite; horizontal scaling removes the ceiling at the price of coordination, partitioning and partial failure.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The first scaling decision in every design is how far a single node takes you. Modern servers are large — dozens of cores, hundreds of GB RAM, NVMe storage — so many systems that candidates reflexively shard would run comfortably on one well-chosen primary with replicas. Scaling out prematurely buys distributed-systems problems (consistency, rebalancing, hot partitions) before the load justifies them. Scaling up too long buys a cliff: the largest instance is finite, expensive per unit, and a single point of failure.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Vertical:   [small box] -&gt; [bigger box] -&gt; [biggest box]  (ceiling, SPOF)
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Vertical: [small box]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[bigger box]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[biggest box] (ceiling, SPOF)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Horizontal: [box][box][box] --add</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">[box][box][box][box][box]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">needs LB + stateless tier or partitioned state</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Vertical:   [small box] -&gt; [bigger box] -&gt; [biggest box]  (ceiling, SPOF)
 Horizontal: [box][box][box] --add--&gt; [box][box][box][box][box]
-            needs LB + stateless tier or partitioned state</code></pre>
+            needs LB + stateless tier or partitioned state</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Cost curves: vertical cost grows super-linearly at the top end (largest instances carry premium pricing, and the next step may not exist). Horizontal cost grows roughly linearly with load plus coordination overhead and operational complexity.</p>
 <pre><code>single-node ceilings (order of magnitude, hypothetical):
@@ -592,6 +615,19 @@ single hot key         neither - key splitting/aggregation required</code></pre>
 <p>A: Tenant/user-aligned keys, stateless services, avoid global transactions, event stream seams.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Cloud economics complicate the classic curve in useful ways. Managed distributed databases rent horizontal scaling as a service, converting sharding expertise into per-request pricing; the trade becomes unit cost and lock-in versus operational burden, and at moderate scale the managed option often wins honestly. Serverless compute horizontalises stateless tiers to near-zero idle cost, shifting the bottleneck to downstream stateful tiers and cold-start latency. Vertical scaling also has a modern form: larger instances with local NVMe and high network bandwidth make single-node analytics and caching surprisingly capable, and in-memory databases exploit RAM prices to keep working sets resident. The decision framework remains stable across these shifts: estimate load, compare against single-node ceilings with headroom, price both paths including operations, check availability requirements, and preserve a migration path. Candidates who present horizontal scaling as inherently more sophisticated, without the load arithmetic, usually have the causality backwards — distribution is a cost paid when physics or availability demands it.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Vertical and horizontal scaling differ in which term of the scalability law they attack. Amdahl's law bounds speedup from parallelising a fraction \(p\) of work across \(n\) units: \(S(n)=1/((1-p)+p/n)\), so a workload with 5% serial fraction caps at \(20\times\) however many nodes are added. The universal scalability law adds contention \(\alpha\) and coherency \(\beta\) terms,</p>
+<div class="math-display">\[C(n)=\frac{n}{1+\alpha(n-1)+\beta n(n-1)}\]</div>
+<p>which predicts a throughput peak followed by retrograde scaling once coordination dominates — the formal reason sharding a write-heavy database eventually hurts, and why a bigger single node, which raises \(\mu\) without raising \(n\), often wins longer than intuition suggests. Cost curves reinforce this asymmetrically: instance price per core is roughly flat through mid sizes then rises steeply at the top, while horizontal fleets pay linear compute plus load balancing, cross-AZ traffic, replication storage and operational toil. Availability, however, is not purchasable vertically: a single node with availability \(A\) caps the system at \(A\), whereas \(n\) independent nodes with \(k\) required give binomial redundancy that no instance size replicates.</p>
+<p><strong>Second worked example (hypothetical).</strong> A billing service processes 6,000 writes/s on a 16-core primary at 55% CPU. Option one, vertical: move to 64 cores, hypothetically \(3.2\times\) the price, gaining headroom to roughly 20,000 writes/s with unchanged code and strong consistency. Option two, horizontal: shard by account into 8 partitions, each 8 cores; if account sizes follow a skewed distribution where the top 1% of accounts generate 30% of writes, the hottest shard saturates near 2,500 writes/s while others idle, and effective capacity is nearer 8,000 writes/s than the naive \(8\times\) — plus cross-shard reporting queries now scatter-gather. Sensitivity: if growth is uniform across accounts, sharding wins beyond about 25,000 writes/s where no single instance exists; if growth concentrates in enterprise accounts, key splitting or per-account rate shaping matters more than either axis. Restore time is the hidden vertical limit: a 12 TB database restoring at a hypothetical 500 MB/s needs 6.7 hours, breaching a 1-hour RTO regardless of CPU headroom.</p>
+<p>Edge cases: a single hot key (celebrity account, global counter) defeats both axes and needs write aggregation, counter sharding, or queue serialisation; large in-memory graphs and global transactions resist partitioning; vertical resizes often require restart or failover, so elasticity is coarse; horizontal fleets suffer partial failure, rebalancing storms when nodes join, and version skew during deploys. Read scaling is the easy middle ground — replicas and caches horizontalise reads while writes stay vertical — until replica lag breaks read-your-writes expectations.</p>
+<p>Decision rules: estimate load against single-node ceilings (cores, RAM for working set, IOPS, network, restore time) with at least \(2\times\) headroom; scale the stateless tier out immediately for availability; offload reads before partitioning writes; shard only on stated trigger metrics such as sustained primary CPU above 70%, write p99 degradation, or RTO breach; choose partition keys aligned with access patterns and tenant isolation; and preserve the migration path from day one through partition-friendly keys and no cross-entity transactions, without paying distribution costs prematurely.</p>
+<p>Procurement and quotas shape the decision too: cloud instance limits, reserved-capacity commitments and data-transfer pricing can make the theoretically cheaper axis unavailable on the required timeline. Benchmarks should use production-shaped data volumes, because buffer-pool behaviour changes qualitatively once the working set exceeds RAM. Teams should also rehearse the scale-out migration — backfill, dual-write, verification, cutover — while it is still optional, since performing it first during an outage multiplies risk. Documented trigger metrics turn that rehearsal into a scheduled engineering task rather than an emergency.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>PostgreSQL high availability and replication documentation: https://www.postgresql.org/docs/current/high-availability.html</li>
+<li>AWS Well-Architected Framework: https://aws.amazon.com/architecture/well-architected/</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Scale up: simplicity, strong consistency, finite ceiling, SPOF.</li>
@@ -601,7 +637,7 @@ single hot key         neither - key splitting/aggregation required</code></pre>
 <li>State trigger metrics for the scale-out migration in advance.</li>
 </ul></article><nav class='pager'><a href='0034-stateless-vs-stateful-services.html'>&larr; Stateless vs stateful services</a><a class='next' href='0036-single-point-of-failure-analysis.html'>Single point of failure analysis &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Load-balancing algorithms: round-robin, least-connections, weighted, power-of-two-choices · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,40 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="load-balancing-algorithms-round-robin-least-connections-weighted-power-of-two-choices">Load-balancing algorithms: round-robin, least-connections, weighted, power-of-two-choices</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 3 · Load balancing &amp; traffic &rsaquo; <span>Load-balancing algorithms: round-robin, least-connections, weighted, power-of-two-choices</span></nav><div class='page-meta'>3 · Load balancing &amp; traffic · 1,785 words · ~9 min read</div><article><h1 id="load-balancing-algorithms-round-robin-least-connections-weighted-power-of-two-choices">Load-balancing algorithms: round-robin, least-connections, weighted, power-of-two-choices</h1>
 <h2 id="definition">Definition</h2>
 <p>Load-balancing algorithms decide which backend receives each new connection or request. Round-robin cycles through backends in order; weighted round-robin gives larger shares to bigger backends; least-connections picks the backend with fewest active connections (or requests); and power-of-two-choices (P2C) samples two backends at random and picks the less loaded, achieving most of the benefit of global least-loaded selection at O(1) cost without a central view. The right choice depends on request duration variance, backend heterogeneity, and how fresh the load signal is.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Round-robin is dealing cards evenly — fair only if every hand takes the same time to play. When some requests take 10 ms and others 10 s, even dealing leaves one backend buried while others idle. Least-connections looks at who is actually busy. P2C is the elegant compromise from queueing theory: asking just two random servers how busy they are and choosing the freer one collapses the maximum load dramatically compared with pure random choice, a result known as the power of two choices (Mitzenmacher, 1996).</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Requests --&gt; Load balancer --+--&gt; Backend A (load?)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Requests</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Load balancer</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">&gt; Backend A (load?)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">&gt; Backend B (load?)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">&gt; Backend C (load?)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Round-robin: blind rotation. Least-connections: fewest active.</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Power-of-two-choices: probe 2 at random, pick less loaded (near-best).</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Requests --&gt; Load balancer --+--&gt; Backend A (load?)
                              +--&gt; Backend B (load?)
                              +--&gt; Backend C (load?)
 Round-robin: blind rotation. Least-connections: fewest active.
-Power-of-two-choices: probe 2 at random, pick less loaded (near-best).</code></pre>
+Power-of-two-choices: probe 2 at random, pick less loaded (near-best).</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>The maths: with n backends and random assignment, the most-loaded backend's excess over average grows like log n / log log n (balls into bins). With P2C, maximum load drops to log log n + O(1) — for practical fleets, near-perfect balance from two probes. Least-connections with a perfectly fresh global view is marginally better still, but the view is never fresh: balancers acting on stale counts herd onto the apparently-idlest backend, which is why production implementations add randomness (P2C), use exponentially weighted latency/outstanding-request scores (Envoy's peak-EWMA, Finagle's aperture), or penalise recently picked backends.</p>
 <p>Signal choice matters as much as algorithm. Connection count is a poor proxy when connections multiplex (HTTP/2) or requests vary wildly in cost; outstanding requests is better; latency-aware scoring (EWMA of response time × outstanding) captures slow-but-not-busy backends, such as one suffering GC pauses or a noisy neighbour. Weights handle heterogeneous fleets during migrations: a backend with twice the CPU gets weight 2, and smooth weighted round-robin (NGINX's algorithm) interleaves picks to avoid bursts to the same host. Consistent hashing is a different family entirely — chosen when affinity matters more than balance, covered separately.</p>
@@ -580,6 +606,18 @@ score (peak-EWMA style) = ewma_latency x (outstanding + 1); pick lower of two sa
 <p>Outstanding RPCs combined with EWMA latency (peak-EWMA), sampled via P2C, ideally with server-reported load (ORCA) where available. Connection count is meaningless under multiplexing.</p>
 <p><strong>Q: How does the algorithm interact with autoscaling?</strong></p>
 <p>New backends must ramp via slow start, and balancers should not interpret scale-out as instant capacity. Also watch for oscillation: shedding load from slow nodes can hide the signal autoscalers need.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The power-of-two-choices result is worth deriving rather than quoting. Assign \(m\) unit jobs randomly to \(n\) backends with \(m=n\); the maximum load concentrates around \(\log n / \log\log n\), so a fleet of 1,000 backends expects its busiest member to hold roughly three to four times the average in this sparse regime. With two choices, a backend reaches load \(k\) only if both sampled candidates already have load at least \(k-1\), which squares the relevant tail probability at each level and collapses the maximum to \(\log\log n + O(1)\). The practical translation is that the second probe buys most of the achievable balance, while a global least-loaded scan buys a small further improvement at the cost of needing a fresh, shared view. In request-routing terms the sparse balls-into-bins model is an approximation, but the squaring intuition survives: overload requires repeated unlucky comparisons.</p>
+<div class="math-display">\[P(\text{chosen load} \ge k) \approx P(\text{a given backend load} \ge k-1)^2\]</div>
+<p>Real balancers route a stream, not a single batch, so the load signal's freshness becomes part of the algorithm. If \(b\) independent balancers each observe the same stale counts and all pick the apparently idlest backend, that backend receives a burst of about \(b\) times the intended increment before the signal updates. Randomised sampling breaks the synchrony, and scoring by outstanding requests multiplied by an exponentially weighted latency estimate penalises backends that are slow rather than merely busy. The decay constant of that average is a genuine design parameter: too fast and the score chases noise, too slow and a degrading backend keeps receiving traffic for minutes. Weights enter multiplicatively, so a backend with twice the capacity should be compared on load per unit capacity, not raw outstanding count.</p>
+<p><strong>Hypothetical sensitivity analysis.</strong> Suppose 40 backends each sustain 250 requests per second, offered load is 8,000 requests per second, and request durations are lognormally distributed with a heavy tail. Round-robin delivers exactly 200 requests per second to each backend, yet queueing delay differs because the sum of service times landing on each backend varies; the unluckiest backend can exceed its effective capacity while the fleet average is 80%. Least-connections with a one-second-old signal from 10 balancer replicas herds in bursts, producing oscillation: a backend looks idle, receives a flood, looks overloaded, then starves. P2C on outstanding requests with latency weighting smooths both effects in this scenario, and the sensitivity to probe count is sharply diminishing — moving from one choice to two removes most imbalance, while four choices add little unless backends are highly heterogeneous. Sensitivity to signal choice is larger: balancing on connection count under HTTP/2 multiplexing can be nearly uncorrelated with work, so a better algorithm on a bad signal loses to a simpler algorithm on outstanding requests.</p>
+<p>Edge cases include the cold backend with zero outstanding requests that every load-aware algorithm wants to flood, the slow backend that least-connections protects so effectively that health checks never see it fail, and retry storms in which the balancer's choices are correct but total offered load exceeds capacity, so balance merely distributes overload evenly. Weighted schemes fail quietly when instance types change and weights are not revisited. Affinity requirements conflict with all of these algorithms: hashing for cache locality deliberately sacrifices balance, and bounded-load variants are the compromise rather than an afterthought.</p>
+<p>Decision rules: use round-robin only when request costs are uniform and backends homogeneous; use weighted variants when capacity differences are stable and known; default to P2C with an outstanding-request and latency-aware score for variable workloads. Pair any load-aware choice with slow start for returning backends and with outlier ejection for erroring ones, and cap the fraction of traffic any single decision epoch can redirect. Measure imbalance directly as the ratio of p95 backend utilisation to mean utilisation; if that ratio stays above roughly 1.2 under steady load, the algorithm or its signal, not fleet size, is the first thing to fix.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/load_balancing/load_balancing">Envoy load balancing architecture overview</a></li>
+<li><a href="https://nginx.org/en/docs/http/load_balancing.html">NGINX HTTP load balancing documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Round-robin: fair only when request costs are uniform.</li>
@@ -589,7 +627,7 @@ score (peak-EWMA style) = ewma_latency x (outstanding + 1); pick lower of two sa
 <li>Herding comes from stale global views; randomness is the antidote.</li>
 </ul></article><nav class='pager'><a href='0043-l4-vs-l7-load-balancing.html'>&larr; L4 vs L7 load balancing</a><a class='next' href='0045-consistent-hashing-and-virtual-nodes.html'>Consistent hashing and virtual nodes &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

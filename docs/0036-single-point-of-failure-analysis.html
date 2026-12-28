@@ -4,6 +4,9 @@
 <title>Single point of failure analysis · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,48 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="single-point-of-failure-analysis">Single point of failure analysis</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Single point of failure analysis</span></nav><div class='page-meta'>2 · Fundamentals · 1,586 words · ~8 min read</div><article><h1 id="single-point-of-failure-analysis">Single point of failure analysis</h1>
 <blockquote>2.2 Performance concepts · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A single point of failure (SPOF) is any component whose failure alone takes down the system or a critical function: one load balancer, one primary database without standby, one AZ, one DNS provider, one third-party API, one person with the only credentials. SPOF analysis systematically hunts these layer by layer and replaces each with redundancy plus tested failover — or consciously accepts the risk with quantified impact.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Availability is capped by the weakest serial link: a system of five-nines components behind a single load balancer is a single-load-balancer-availability system. Redundancy theatre — replicas that cannot be promoted, backups never restored, multi-AZ apps fronting a single-AZ database — is common because drawing a second box is easier than engineering failover. The analysis discipline is to ask, for every box and arrow: "if this dies at peak, what exactly happens, minute by minute?"</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Client --&gt; DNS(1) --&gt; LB(1) --&gt; App fleet --&gt; DB primary(1) --&gt; Disk
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="92" height="40" rx="10"/>
+<text class="dg-text" x="60" y="44" text-anchor="middle">Client</text>
+<line class="dg-arrow" x1="110" y1="39" x2="158" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="162" y="19" width="92" height="40" rx="10"/>
+<text class="dg-text" x="208" y="44" text-anchor="middle">DNS(1)</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="92" height="40" rx="10"/>
+<text class="dg-text" x="356" y="44" text-anchor="middle">LB(1)</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="19" width="92" height="40" rx="10"/>
+<text class="dg-text" x="504" y="44" text-anchor="middle">App fleet</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="92" height="50" rx="10"/>
+<text class="dg-text" x="652" y="35" text-anchor="middle">DB</text>
+<text class="dg-text" x="652" y="52" text-anchor="middle">primary(1)</text>
+<line class="dg-arrow" x1="702" y1="39" x2="750" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="754" y="19" width="92" height="40" rx="10"/>
+<text class="dg-text" x="800" y="44" text-anchor="middle">Disk</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">SPOF SPOF SPOF</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">Availability = product of serial parts; weakest link caps the system.</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Fix each: redundant DNS, LB pair/anycast, replica + automated failover.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client --&gt; DNS(1) --&gt; LB(1) --&gt; App fleet --&gt; DB primary(1) --&gt; Disk
               ^          ^                        ^
               SPOF       SPOF                     SPOF
 Availability = product of serial parts; weakest link caps the system.
-Fix each: redundant DNS, LB pair/anycast, replica + automated failover.</code></pre>
+Fix each: redundant DNS, LB pair/anycast, replica + automated failover.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Layer-by-layer hunt:</p>
 <pre><code>edge:      DNS provider, CDN, TLS certificate expiry, domain registrar
@@ -595,6 +628,19 @@ after:  DNS(2 providers) -&gt; LB(multi-AZ) -&gt; app(3 AZ, 66% util)
 <p>A: Fencing/quorum so old primary cannot accept writes after promotion.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Human and process single points of failure complete the analysis. One engineer who alone understands the billing system, credentials held by one person, a runbook that exists only in a chat thread, a deploy pipeline only one team can unblock — each can extend an outage as surely as a single database. Mitigations are organisational redundancy: shared on-call rotations, documented and rehearsed runbooks, break-glass access procedures, and blameless postmortems that distribute knowledge. Change itself is a leading outage cause, so progressive delivery — canaries, feature flags, automatic rollback on error-budget burn — reduces the blast radius of the most frequent failure trigger. Dependency on a single cloud region or provider is the largest-scale version of the same question, answered by error budget and regulatory needs rather than fashion. Including one process SPOF and one change-management control in an interview answer rounds out the purely technical redundancy story and reflects how availability is actually achieved in operating organisations.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>SPOF analysis is graph theory applied to operations: model the request path as components in series and parallel, where series availability multiplies and parallel redundancy combines through failure probabilities. For components with availabilities \(A_i\) in series, \(A_{\text{sys}}=\prod_i A_i\), so the system is strictly worse than its weakest element; adding a 99.9% dependency to a 99.99% system yields about 99.89%, and the new dependency, not the core, owns the error budget. Redundancy only helps when failures are independent: with common-cause failure probability \(\gamma\) (shared AZ, shared deploy, shared credential, shared DNS), a replicated pair's availability is capped near</p>
+<div class="math-display">\[A_{\text{pair}} \approx 1-\gamma-(1-\gamma)(1-A)^2\]</div>
+<p>so duplicating a component inside one failure domain buys far less than the naive \(1-(1-A)^2\). This is why analysis hunts shared fate — one cloud account, one certificate expiry, one config push, one on-call human — as aggressively as single boxes. Mean time to repair enters symmetrically: \(A=\text{MTBF}/(\text{MTBF}+\text{MTTR})\), so halving detection-plus-failover time often buys more nines than halving failure frequency, which is the quantitative case for automated failover over merely redundant hardware.</p>
+<p><strong>Second worked example (hypothetical).</strong> A checkout path chains DNS at 99.99%, a single load balancer at 99.95%, an app fleet at 99.99%, a primary database with manual failover at 99.9%, and a payment provider at 99.95%. Composite availability is \(0.9999\times0.9995\times0.9999\times0.999\times0.9995\approx99.73\%\), about 23.6 hours down per year, dominated by the database term. Sensitivity: automating database failover to reach 99.99% lifts the composite to about 99.82%; then the load balancer and payment provider dominate, and further database work is wasted until those are addressed — the analysis must be re-run after each fix because the binding constraint moves. If the app fleet and database share one AZ with \(\gamma\) corresponding to 99.95% AZ availability, no amount of in-AZ replication pushes the system past roughly that ceiling.</p>
+<p>Edge cases are organisational and temporal: backups that have never been restored are a SPOF disguised as insurance; replicas that cannot be promoted because they lag, lack credentials, or run incompatible versions fail at the moment of need; failover that requires DNS TTL expiry converts a 60-second detection into a 10-minute outage for cached clients; a single third-party API without a circuit breaker or degraded mode makes their incident yours; one person holding production credentials, or one CI system able to deploy everywhere simultaneously, couples failures across supposedly independent tiers. Split-brain after failover — old primary still accepting writes — turns an availability event into a data-loss event without fencing.</p>
+<p>Decision rules: enumerate every box and arrow on the request path plus deploy, config, identity and DNS paths; for each, write the minute-by-minute failure story at peak load; quantify with the series product and identify the dominant term; fix that term with redundancy across failure domains and automated, rehearsed failover; verify by game days that kill the component in production-like conditions; and consciously accept remaining SPOFs only with quantified downtime and a named owner. Redundancy without tested failover should be scored as no redundancy.</p>
+<p>The analysis should extend to time-based single points: certificate expiry, domain renewal, licence servers and scheduled jobs that only one node runs. Dependency mapping from real traffic, rather than architecture diagrams, routinely reveals forgotten cron hosts, admin panels and third-party webhooks on critical paths. Cost-benefit framing keeps the exercise honest — a SPOF whose failure costs an hour of degraded service yearly may be rationally accepted, while one risking data loss justifies expensive redundancy. Record accepted risks with review dates so acceptance does not become amnesia.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>Google SRE Book: https://sre.google/sre-book/table-of-contents/</li>
+<li>AWS Well-Architected reliability pillar: https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Hunt layer by layer: DNS, LB, AZ, DB, cache, queue, deps, process.</li>
@@ -604,7 +650,7 @@ after:  DNS(2 providers) -&gt; LB(multi-AZ) -&gt; app(3 AZ, 66% util)
 <li>Accept SPOFs only explicitly, with quantified impact.</li>
 </ul></article><nav class='pager'><a href='0035-vertical-vs-horizontal-scaling.html'>&larr; Vertical vs horizontal scaling</a><a class='next' href='0037-availability-maths-nines-composite-availability.html'>Availability maths: nines, composite availability &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

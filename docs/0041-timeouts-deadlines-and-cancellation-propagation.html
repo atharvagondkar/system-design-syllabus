@@ -4,6 +4,9 @@
 <title>Timeouts, deadlines and cancellation propagation · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,41 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="timeouts-deadlines-and-cancellation-propagation">Timeouts, deadlines and cancellation propagation</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Timeouts, deadlines and cancellation propagation</span></nav><div class='page-meta'>2 · Fundamentals · 1,900 words · ~10 min read</div><article><h1 id="timeouts-deadlines-and-cancellation-propagation">Timeouts, deadlines and cancellation propagation</h1>
 <h2 id="definition">Definition</h2>
 <p>A timeout bounds how long a caller waits for one attempt; a deadline is an absolute point in time by which the whole operation must finish, propagated across every hop so downstream work stops when the answer is no longer useful. Cancellation propagation is the mechanism — context objects, gRPC deadlines, HTTP/2 stream resets, database statement timeouts — that turns 'the client gave up' into 'the system stopped spending resources'. Together they prevent slow dependencies from converting into thread-pool exhaustion and cascading failure.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Without deadlines, a request is like a relay team where each runner waits forever for the baton: one stalled leg freezes everyone behind it, and the crowd at the start keeps growing. A deadline is the race clock. Each participant can see how much time remains, decides whether starting is worthwhile, and abandons work that cannot finish before the clock runs out — freeing capacity for requests that still can succeed.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>User SLO 800ms
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">User SLO 800ms</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Gateway (deadline: now+800ms)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Service A (remaining ~600ms)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">DB call (timeout 200ms)</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">Service B (remaining ~300ms)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Deadline expiry: cancel downstream work, free threads/connections.</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">Retry only if remaining budget fits another attempt + backoff.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>User SLO 800ms
   Gateway (deadline: now+800ms)
     -&gt; Service A (remaining ~600ms)
          -&gt; DB call (timeout 200ms)   -&gt; Service B (remaining ~300ms)
 Deadline expiry: cancel downstream work, free threads/connections.
-Retry only if remaining budget fits another attempt + backoff.</code></pre>
+Retry only if remaining budget fits another attempt + backoff.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Budget arithmetic drives the design. If the user-facing SLO is 800 ms and the handler does 100 ms of its own work plus two serial downstream calls, each call gets at most roughly 300 ms with headroom, not a default 30-second socket timeout. Deadlines should shrink as they propagate: a service receiving a request with 500 ms remaining sets its own downstream timeouts to min(its configured cap, remaining − reserve). gRPC carries this natively as an absolute deadline in metadata; in HTTP systems it is often a header such as X-Deadline-Ms or a remaining-budget value, with care for clock skew by sending durations rather than timestamps between machines.</p>
 <p>Timeouts exist at several layers and must be ordered: connect timeout (short, ~100–250 ms within a region), read/response timeout per attempt, overall request deadline, and queue-wait timeout before work even starts. Little's Law shows why this matters: with 200 threads and a downstream that hangs for 30 s, a service sustains under 7 requests/s through that path; at a 300 ms timeout the same pool sustains hundreds per second of failed-but-fast responses, preserving capacity for healthy traffic. Hedged requests and retries only make sense inside the remaining budget — retrying after the deadline has passed is pure waste that amplifies load during incidents.</p>
@@ -581,6 +607,18 @@ retry only if remaining &gt; expected_attempt_latency + backoff</code></pre>
 <p>A retry is a new attempt inside the same deadline. Check remaining budget before each attempt, use backoff with jitter, and stop when the next attempt cannot plausibly finish in time.</p>
 <p><strong>Q: Should queue consumers honour deadlines?</strong></p>
 <p>Yes: if a message's usefulness expires (OTP, price quote), check age before processing and drop or deprioritise stale work instead of spending capacity on answers nobody needs.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A deadline is best modelled as a resource that is consumed by queueing as well as by execution. Suppose a request enters with budget \(B\), spends \(q_i\) waiting at hop \(i\), \(s_i\) being served there, and \(n_i\) in network transit. It can only succeed if the serial sum, not each term individually, fits inside \(B\) with a reserve \(R\) for serialisation and the return path. That distinction explains a common production surprise: every service reports latency inside its own timeout, yet the end-to-end request still misses its SLO because five individually acceptable waits accumulated. For parallel branches the relevant term is the maximum branch latency, so fan-out converts a per-branch tail probability into a request-level tail probability. If branch latencies were independent with distribution function \(F(t)\), the probability that all \(k\) branches finish by \(t\) is \(F(t)^k\); independence is optimistic during a shared dependency or availability-zone event, when the branches slow together.</p>
+<div class="math-display">\[P(\text{all } k \text{ branches by } t) = F(t)^k, \qquad B \ge R + \sum_i (q_i + s_i + n_i)\]</div>
+<p>Timeout placement also determines how much useless work the fleet performs. Let \(\lambda\) be arrival rate and \(W\) the mean time a doomed request occupies a worker before abandonment. By Little's law the doomed population is \(\lambda W\), and that population competes with healthy requests for threads, connections, and downstream quotas. Cutting \(W\) from 10 seconds to 250 milliseconds therefore does more than improve an error message: at 2,000 arrivals per second it shrinks the zombie population from 20,000 to 500 workers. Cancellation propagation attacks the same term at the server side, because a client-side timeout that leaves the query running reduces caller occupancy but not database occupancy.</p>
+<p><strong>Hypothetical sensitivity analysis.</strong> Consider a checkout path with a 900 ms budget, 120 ms of local work, and two serial calls whose p50, p95, and p99 latencies are 80/220/480 ms and 60/180/390 ms. Naively adding p99s gives 990 ms before reserve, so a p99 end-to-end target is already impossible even though each dependency looks reasonable in isolation. Allocating 380 ms to the first call and 300 ms to the second, with 100 ms reserve, deliberately sacrifices roughly the slowest 1–2% of each call in exchange for predictable failure. If traffic doubles and queueing adds 100 ms before the first call, the correct response is not to stretch both timeouts to 480 and 400 ms; that merely lets more requests enter a saturated system and finish late. Load shedding, a shorter queue-wait limit, or degraded checkout features preserve a smaller number of on-time completions. Conversely, if the calls are made parallel because they are independent, the budget term becomes approximately \(\max(380,300)\) ms rather than their sum, buying about 300 ms that can be spent on one bounded retry.</p>
+<p>Edge cases cluster around clocks and partial completion. A deadline transmitted as an absolute wall-clock timestamp inherits skew between machines, whereas a remaining-duration header loses only transit time; neither helps if a process is paused by garbage collection after checking the budget and before issuing the call, so the check must be repeated as late as practical. Cancellation is cooperative in most runtimes: a CPU-bound loop, a blocking driver without a statement timeout, or a lock wait that ignores context can continue long after the caller has gone. Non-idempotent writes create a harder ambiguity, because deadline expiry does not reveal whether the write committed; the client needs an idempotency key or a status lookup rather than a blind retry. Streaming responses need a separate idle or inter-message timeout, since a healthy stream may legitimately outlive any fixed total deadline. Finally, retries and hedges consume the same budget and multiply downstream load, so their admission should depend on remaining time and on a retry budget expressed as a fraction of original requests.</p>
+<p>Decision rules follow from the arithmetic. Set the outer deadline from the user-visible SLO, subtract measured reserve, then allocate the remainder across serial hops rather than copying one global timeout everywhere. Reject or degrade work at dequeue time when remaining budget is below the p50 service time, because starting it has a low success probability and a certain capacity cost. Permit a retry only when remaining time exceeds backoff plus a realistic attempt latency, and cap retries to a small percentage of traffic during dependency distress. Alert separately on deadline-exceeded, client-cancelled, and downstream-error outcomes; merging them hides whether the fault is budget allocation, user abandonment, or dependency failure. Treat any outbound call without an explicit connect, attempt, and overall bound as a defect in review.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://grpc.io/docs/guides/deadlines/">gRPC deadlines guide</a></li>
+<li><a href="https://pkg.go.dev/context">Go context package documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Timeout = one attempt; deadline = whole operation, propagated and shrinking per hop.</li>
@@ -590,7 +628,7 @@ retry only if remaining &gt; expected_attempt_latency + backoff</code></pre>
 <li>Cancellation must reach DB statements and downstream RPCs to free real capacity.</li>
 </ul></article><nav class='pager'><a href='0040-idempotency-fundamentals.html'>&larr; Idempotency fundamentals</a><a class='next' href='0042-clock-skew-ntp-and-why-wall-clocks-lie.html'>Clock skew, NTP and why wall clocks lie &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

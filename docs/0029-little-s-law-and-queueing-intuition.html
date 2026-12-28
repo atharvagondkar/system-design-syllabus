@@ -4,6 +4,9 @@
 <title>Little's Law and queueing intuition · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,7 +534,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="little-s-law-and-queueing-intuition">Little's Law and queueing intuition</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Little's Law and queueing intuition</span></nav><div class='page-meta'>2 · Fundamentals · 1,839 words · ~9 min read</div><article><h1 id="little-s-law-and-queueing-intuition">Little's Law and queueing intuition</h1>
 <blockquote>2.2 Performance concepts · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Little's Law states that for a stable system, the average number of items in the system L equals arrival rate λ multiplied by average time in system W:</p>
@@ -540,11 +543,40 @@
 <h2 id="intuition">Intuition</h2>
 <p>Little's Law is accounting, not approximation: if 1,000 requests/s arrive and each spends 100 ms in the system, then on average 100 are present. It sizes thread pools, connection pools, queue depths and in-flight limits from two measurable numbers. Queueing intuition explains the universal production mystery — latency fine at 70% load, catastrophic at 95% — and why headroom is a latency feature.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Arrivals --&gt; [ Queue ] --&gt; Servers (c) --&gt; Departures
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">Arrivals</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">[ Queue ]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">Servers (c)</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">Departures</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">waiting</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">service time</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Little's Law: L (in system) = lambda (arrival rate) x W (time in system)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">Utilisation</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">100%: queue wait explodes, latency follows.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Arrivals --&gt; [ Queue ] --&gt; Servers (c) --&gt; Departures
                 |               |
                 +-- waiting     +-- service time
 Little's Law: L (in system) = lambda (arrival rate) x W (time in system)
-Utilisation -&gt; 100%: queue wait explodes, latency follows.</code></pre>
+Utilisation -&gt; 100%: queue wait explodes, latency follows.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Applications:</p>
 <pre><code>Thread pool:   threads needed = QPS x latency_s
@@ -602,6 +634,31 @@ DB pool          ~40-60 connections (not 1,000: excess pool = queueing in DB)</c
 <p>A: Async decouples concurrency from threads; Little's Law still bounds in-flight requests and downstream pools.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Queueing theory also explains retry and timeout interactions. When a downstream slows, callers queue; their timeouts fire and retries arrive, increasing arrival rate exactly when service rate has fallen — a positive feedback loop that can keep a system saturated long after the original fault clears, known as metastable failure. Defences follow from the maths: cap retries with budgets (for example retries at most 10% of requests), add jittered backoff so retries do not synchronise, shed load early with fast failures, and use circuit breakers to cut arrival rate to a struggling dependency. Admission control based on concurrency limits, dynamically adjusted from observed latency (gradient algorithms in the style of Netflix concurrency limits), keeps L near the point where throughput is maximal without queueing delay. In interviews, connecting Little's Law to metastable failures and retry budgets elevates a formula recitation into operational judgement about how systems actually collapse and recover.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="why-the-law-holds-and-what-queueing-adds">Why the law holds, and what queueing adds</h3>
+<p>Little's Law, \(L = \lambda W\), is an accounting identity for stable systems, not a distributional assumption. Over a long interval \(T\), the area under the curve of items-in-system \(L(t)\) equals the sum of residence times of all items; dividing by \(T\) gives mean occupancy on one side and arrival rate times mean residence time on the other:</p>
+<div class="math-display">\[\bar{L} = \frac{1}{T}\int_0^T L(t)\,dt = \frac{\sum_i W_i}{T} = \underbrace{\frac{N}{T}}_{\lambda} \times \underbrace{\frac{\sum_i W_i}{N}}_{W}\]</div>
+<p>It therefore holds for any arrival pattern, service distribution, or scheduling discipline, provided the system is stable and averages exist. Its design power is inversion: measure any two of concurrency, throughput, and latency and the third is determined, which sizes thread pools, connection pools, and in-flight limits without simulation. Queueing theory supplies the second half — how \(W\) itself behaves as load rises. For a single server with utilisation \(\rho = \lambda/\mu\), Kingman's approximation for mean queueing wait is</p>
+<div class="math-display">\[E[W_q] \approx \frac{\rho}{1-\rho} \times \frac{c_a^2 + c_s^2}{2} \times \tau\]</div>
+<p>where \(\tau\) is mean service time and \(c_a\), \(c_s\) are coefficients of variation of arrivals and service. Three lessons are packed into that product: wait explodes as \(\rho \to 1\), variability is as expensive as utilisation (bursty arrivals or erratic service times multiply waits at the same load), and long service times scale everything. Pooling many servers softens the curve, since idle capacity absorbs bursts.</p>
+<h3 id="second-worked-example-hypothetical-sensitivity-to-utilisation-and-variance">Second worked example (hypothetical): sensitivity to utilisation and variance</h3>
+<p>Hypothetical: a worker tier processes jobs with mean service time \(\tau = 100\) ms. With Poisson arrivals and exponential service (\(c_a = c_s = 1\), variability factor 1), Kingman gives mean queue wait at \(\rho = 0.7\) of about \(2.33 \times 100 \approx 233\) ms, at \(\rho = 0.9\) about 900 ms, and at \(\rho = 0.95\) about 1.9 seconds — total response time roughly triples then grows tenfold while throughput gains only a few percent. Now hold \(\rho = 0.8\) and vary service consistency: near-deterministic jobs (\(c_s = 0.2\), \(c_a = 1\)) give a variability factor of \((1 + 0.04)/2 = 0.52\), halving wait to about 208 ms; highly variable jobs (\(c_s = 3\)) give a factor of \((1+9)/2 = 5\), pushing wait to about 2 seconds at the same utilisation and same mean service time. Little's Law converts these waits into occupancy: at \(\lambda = 8\) jobs per second per worker-equivalent, \(W\) of 2.1 seconds means about 17 jobs in system versus about 2.5 in the low-variance case. Sensitivity conclusion: reducing service-time variance (splitting giant jobs, isolating slow tenants) can buy as much latency as adding capacity, and usually cheaper.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>The law's stability precondition is the failure mode: if arrivals exceed service capacity, no steady state exists, \(L\) grows without bound, and formulas return whatever the queue length happens to be. Unbounded queues convert that arithmetic into unbounded latency and memory, which is why bounded queues with load shedding are a correctness feature. Retries break the arrival-rate assumption from inside: when latency rises, timeouts fire, retries increase \(\lambda\) precisely as \(\mu\) falls, and the system can remain saturated after the original fault clears — metastable failure. Sizing by mean latency understates resource needs when the tail is heavy, because the slowest requests hold threads and connections longest; pool sizing needs headroom above \(\lambda \bar{W}\), and per-dependency bulkheads so one slow dependency cannot consume the whole pool. Closed-loop load tests conceal all of this, since fixed concurrency throttles offered load automatically as latency rises; production is open-loop and must be tested that way. Concurrency at the load balancer, application, and database are three different \(L\) values for nested systems, none interchangeable.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>Size pools from measured concurrency \(\lambda W\) plus headroom, and cap them by downstream capacity; a bigger pool than the database can serve only relocates the queue.</li>
+<li>Keep latency-sensitive tiers near 50–70% peak utilisation; above roughly 85%, queueing wait dominates service time and small load increases cause large latency regressions.</li>
+<li>Bound every queue and shed load fast (429/503 with retry guidance) rather than letting latency grow unboundedly.</li>
+<li>Budget retries (for example at most 10% of requests) with jittered backoff and deadlines, so \(\lambda\) cannot amplify during incidents.</li>
+<li>Attack variance as well as utilisation: split oversized jobs, isolate noisy tenants, and pool capacity instead of partitioning it.</li>
+<li>Treat sustained queue-depth growth as the earliest saturation alarm; draining time is backlog divided by net drain rate.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://doi.org/10.1287/opre.9.3.383">Little, A Proof for the Queuing Formula L = λW, Operations Research (1961)</a></li>
+<li><a href="https://doi.org/10.1017/S0305004100036094">Kingman, The single server queue in heavy traffic, Mathematical Proceedings of the Cambridge Philosophical Society (1961)</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>L = λW: concurrency = throughput × latency. Sizes pools, threads, queues.</li>
@@ -611,7 +668,7 @@ DB pool          ~40-60 connections (not 1,000: excess pool = queueing in DB)</c
 <li>Open-loop reality: past saturation, queues grow until something sheds.</li>
 </ul></article><nav class='pager'><a href='0028-percentiles-p50-p95-p99-and-tail-latency.html'>&larr; Percentiles: p50/p95/p99 and tail latency</a><a class='next' href='0030-amdahl-s-law-and-parallelisation-limits.html'>Amdahl's Law and parallelisation limits &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#why-the-law-holds-and-what-queueing-adds'>Why the law holds, and what queueing adds</a><a class='toc-3' href='#second-worked-example-hypothetical-sensitivity-to-utilisation-and-variance'>Second worked example (hypothetical): sensitivity to utilisation and variance</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

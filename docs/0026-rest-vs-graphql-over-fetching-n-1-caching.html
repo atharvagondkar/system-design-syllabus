@@ -4,6 +4,9 @@
 <title>REST vs GraphQL: over-fetching, N+1, caching · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,19 +534,51 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="rest-vs-graphql-over-fetching-n-1-caching">REST vs GraphQL: over-fetching, N+1, caching</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>REST vs GraphQL: over-fetching, N+1, caching</span></nav><div class='page-meta'>2 · Fundamentals · 1,846 words · ~9 min read</div><article><h1 id="rest-vs-graphql-over-fetching-n-1-caching">REST vs GraphQL: over-fetching, N+1, caching</h1>
 <blockquote>2.1 Networking &amp; protocols · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>REST exposes resources at URLs with server-defined response shapes. GraphQL exposes a typed schema and a single endpoint where clients declare exactly the fields and nested relationships they need, resolved field by field on the server. The trade is server-defined simplicity and HTTP cacheability against client-defined precision and aggregation across resources in one round trip.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Mobile and web clients evolving at different speeds suffer under REST: one screen needs data from five resources (five round trips, or a bespoke aggregate endpoint per screen), and each response carries fields most clients ignore (over-fetching) while missing fields others need (under-fetching). GraphQL lets each client ask for its exact shape. The bill arrives server-side: arbitrary client queries are hard to cache, easy to make expensive, and naive resolvers generate N+1 database queries.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>REST:    Client --&gt; GET /users/1 --&gt; fixed shape (over/under-fetch)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">REST: Client</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">GET /users/1</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">fixed shape (over/under-fetch)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Client</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">GET /users/1/posts, /followers ... (many calls)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">GraphQL: Client --one query, exact fields</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">Gateway/resolvers</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">DataLoader batches</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">DB</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">N+1 avoided by batching; caching moves to persisted queries</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>REST:    Client --&gt; GET /users/1 --&gt; fixed shape (over/under-fetch)
          Client --&gt; GET /users/1/posts, /followers ... (many calls)
 GraphQL: Client --one query, exact fields--&gt; Gateway/resolvers
                                                   |
                                         DataLoader batches -&gt; DB
-         N+1 avoided by batching; caching moves to persisted queries</code></pre>
+         N+1 avoided by batching; caching moves to persisted queries</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>GraphQL execution: parse and validate query against schema, then resolve fields; each field has a resolver function. The N+1 trap:</p>
 <pre><code>query { posts(first: 20) { title author { name } } }
@@ -590,6 +625,30 @@ REST alternative: 4 sequential/parallel calls, 4x header+TLS-amortised overhead,
 <p>A: Huge single response blocks rendering; consider defer/stream directives or split queries for critical fields.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Federation is GraphQL's scaling answer for large organisations: multiple services each own a subgraph of the schema, and a gateway composes them into one graph, planning queries across services. This mirrors microservice ownership but introduces distributed query planning, entity resolution across subgraphs, and partial-failure semantics — one subgraph down should degrade fields, not the whole response. The operational burden is real and should be weighed against a simpler monolithic GraphQL server in front of internal APIs. Security review also changes shape: introspection should be disabled or restricted in production, query depth and complexity limits enforced at the gateway, and persisted queries preferred for first-party clients. For REST, the analogous scaling pattern is an API gateway aggregating services with per-route policies. Either way, the interview-worthy point is that API style and service topology interact: the query language does not remove distributed-systems costs, it relocates them into resolvers, batching and gateway planning.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="cost-is-a-tree-not-a-request">Cost is a tree, not a request</h3>
+<p>The formal difference between the styles is where query cost is bounded. A REST endpoint has a server-chosen cost: one request maps to a known set of queries, so rate limiting by request count is meaningful. A GraphQL query is a tree whose cost multiplies across list fields. If each field \(i\) has unit cost \(c_i\) and list fields multiply their subtree by expected length \(n_i\), total cost is approximately</p>
+<div class="math-display">\[\text{cost} \approx \sum_{\text{paths}} \prod_{\text{list fields on path}} n_i \times c_{\text{leaf}}\]</div>
+<p>so nesting three lists of length 50 yields up to \(50^3 = 125{,}000\) leaf resolutions from one request. Complexity scoring, depth limits, and list-size caps exist to bound that product before execution. The N+1 problem is the same multiplication at the data layer: resolving a list of \(n\) parents each fetching a child naively issues \(1 + n\) queries, and with per-query latency \(d\) executed serially the added latency approaches \(n d\), while DataLoader batching collapses each level to one query per type, turning depth-\(k\) nesting into roughly \(k\) batched queries.</p>
+<p>Over-fetching has a similarly concrete model. If a resource serialises to \(S\) bytes but a client needs fraction \(f\) of it, wasted egress per request is \((1-f)S\), and at request rate \(q\) the waste is \(q(1-f)S\) bytes per second, paid in bandwidth and mobile data plans. Under-fetching costs round trips instead: a screen needing \(r\) resources pays up to \(r\) sequential round trips if dependencies chain, or one round trip plus \(r\) requests if parallel. GraphQL trades both for server-side resolution cost and the loss of URL-keyed HTTP caching, since one POST endpoint with arbitrary bodies has no cache key a CDN can use until persisted queries restore one.</p>
+<h3 id="second-worked-example-hypothetical-sensitivity-to-list-size-and-clients">Second worked example (hypothetical): sensitivity to list size and clients</h3>
+<p>Hypothetical: a feed query returns 30 posts, each with author and 10 comments with their authors. Naive resolvers issue \(1 + 30\) author queries plus \(30\) comment queries plus up to \(300\) comment-author queries — about 361 queries for one screen. At a hypothetical 2 ms per query with modest parallelism of 10, that is roughly 70 ms of database time and 361 round trips of load; DataLoader batching reduces it to about 4 queries (posts, post authors, comments, comment authors) and under 10 ms. Sensitivity to list size is the danger: raising posts from 30 to 100 more than triples naive query count to roughly 1,200 while batched count stays near 4, so unbatched cost scales with data and batched cost scales with schema depth. On the client side, if five platforms each need a different shape of the same screen, REST needs five aggregate endpoints or accepts over-fetching; GraphQL absorbs the variance in one schema but pushes authorisation to every field. The crossover is organisational: few stable clients favour REST plus a backend-for-frontend, many churning clients favour GraphQL.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Field-level authorisation is the highest-severity GraphQL trap: an endpoint-level check passes, then a nested field traverses into another tenant's object, leaking data through a query that looked legitimate. Every resolver touching owned data must check the viewer, and tests must query across ownership boundaries. Persisted queries mitigate arbitrary-query abuse but create a deployment coupling: clients shipping a new query hash before the server registers it fail hard, so registration must lead client release. Error semantics differ too — GraphQL returns partial data with an errors array, so clients must handle a response that is simultaneously success and failure, and monitoring that only counts HTTP status will miss resolver failures entirely. Large single responses can also delay rendering, since one query waits for its slowest field where parallel REST calls let critical content paint first. REST's symmetric debt is versioned endpoints with subtly different shapes, plus round-trip latency for chatty mobile clients.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>Choose GraphQL when many clients evolve independently and screens aggregate several resources; choose REST for public, cacheable, partner-facing, or file-transfer APIs.</li>
+<li>Treat DataLoader batching, complexity limits, depth caps, and list-size maxima as launch requirements, not optimisations to add after the first incident.</li>
+<li>Rate-limit GraphQL by computed query cost, not request count; a single nested query can outweigh thousands of simple ones.</li>
+<li>Enforce authorisation per field and per object, with cross-tenant query tests in CI.</li>
+<li>Use persisted queries for first-party production traffic to restore CDN caching and shrink the attack surface; disable or restrict introspection publicly.</li>
+<li>If a backend-for-frontend already shapes every response and client count is small, do not add GraphQL for fashion; the marginal gain is flexibility you may not need.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://spec.graphql.org/October2021/">GraphQL Specification, October 2021 edition</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc9110">RFC 9110: HTTP Semantics</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>GraphQL: client-shaped fields, one round trip; REST: server-shaped, cacheable.</li>
@@ -599,7 +658,7 @@ REST alternative: 4 sequential/parallel calls, 4x header+TLS-amortised overhead,
 <li>Public/simple/cacheable → REST; many evolving clients → GraphQL.</li>
 </ul></article><nav class='pager'><a href='0025-grpc-and-protocol-buffers-vs-rest-json.html'>&larr; gRPC and Protocol Buffers vs REST/JSON</a><a class='next' href='0027-latency-vs-throughput-vs-bandwidth.html'>Latency vs throughput vs bandwidth &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#cost-is-a-tree-not-a-request'>Cost is a tree, not a request</a><a class='toc-3' href='#second-worked-example-hypothetical-sensitivity-to-list-size-and-clients'>Second worked example (hypothetical): sensitivity to list size and clients</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Percentiles: p50/p95/p99 and tail latency · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,47 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="percentiles-p50-p95-p99-and-tail-latency">Percentiles: p50/p95/p99 and tail latency</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Percentiles: p50/p95/p99 and tail latency</span></nav><div class='page-meta'>2 · Fundamentals · 1,410 words · ~7 min read</div><article><h1 id="percentiles-p50-p95-p99-and-tail-latency">Percentiles: p50/p95/p99 and tail latency</h1>
 <blockquote>2.2 Performance concepts · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A percentile latency pX is the value below which X% of requests complete: p50 (median) is the typical experience, p95/p99 describe the tail — the slowest 5%/1% of requests. Tail latency matters because at scale the tail is not rare: at 100k QPS, p99 means 1,000 requests every second are slower than that value, and heavy users hit the tail constantly.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Averages lie twice: they hide the tail, and they are dragged by outliers in unrepresentative ways. A service with mean 50 ms might have p50 20 ms and p99 2 s — most users fine, one in a hundred waiting two seconds, and those are disproportionately your most active users making the most requests. Designing to percentiles forces attention to the mechanisms that create tails: queueing, garbage collection, retries, slow dependencies, cache misses, lock contention.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Requests sorted by latency:
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Requests sorted by latency:</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">p50</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">median</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">p95</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">1 in 20 slower than this</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">p99</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">1 in 100 slower (tail)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="374" text-anchor="middle">Fan-out: 20 parallel calls, each p99=100ms</text>
+<line class="dg-arrow" x1="406" y1="370" x2="454" y2="370" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="350" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="374" text-anchor="middle">P(any slow) ~ 18%</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Requests sorted by latency:
 p50 |---------- median
 p95 |-------------------- 1 in 20 slower than this
 p99 |------------------------------ 1 in 100 slower (tail)
-Fan-out: 20 parallel calls, each p99=100ms -&gt; P(any slow) ~ 18%</code></pre>
+Fan-out: 20 parallel calls, each p99=100ms -&gt; P(any slow) ~ 18%</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Tail amplification across fan-out is the central maths. If a page makes n backend calls and each has p99 latency L, the probability at least one call exceeds L:</p>
 <pre><code>P(any slow) = 1 - 0.99^n
@@ -585,6 +617,30 @@ fan-out 5 -&gt; ~5%;  hedging + deadlines -&gt; tail bounded by budget</code></p
 <p>A: Smaller heaps, concurrent collectors, allocation reduction, or hedge across instances so one pause doesn't stall the page.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Percentile-based alerting needs care to avoid noise and blindness. Alerting on p99 over short windows fires on tiny samples; burn-rate alerts over multiple windows (fast burn over an hour, slow burn over days) balance detection speed against false alarms. Segmenting percentiles by endpoint, region, client version and tenant tier prevents aggregate health from hiding a broken subpopulation — a p99 that is fine globally can be catastrophic for one region. Histograms with sensible bucket boundaries around the SLO threshold give accurate percentile estimates where decisions are made; exponential buckets waste resolution far from the target. Exemplars linking histogram buckets to trace IDs turn a percentile spike into a debuggable request. Finally, tail latency work should be prioritised by user impact: p99 on checkout outweighs p99 on an admin report, and error budgets per operation encode that priority so optimisation effort follows revenue and trust rather than whichever graph looks ugliest.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="percentiles-are-order-statistics-with-sample-size-consequences">Percentiles are order statistics, with sample-size consequences</h3>
+<p>A percentile is defined through the cumulative distribution: p99 latency is the value \(x\) such that \(P(L \le x) = 0.99\). Estimating it from samples has a hard statistical floor — to observe the slowest 1% at all you need hundreds of samples, and to estimate p99.9 with any stability you need tens of thousands, because the expected number of samples beyond p99.9 in \(n\) observations is \(n/1000\). A service at 50 QPS generates 3,000 samples per minute, so its per-minute p99 rests on about 30 samples and its p99.9 on about 3; alerting on that p99.9 is alerting on noise. This is why percentile SLOs specify both a threshold and a window, and why burn-rate alerting over multiple windows beats threshold alerts on short-window percentiles.</p>
+<p>Fan-out amplification follows from independence: if a request waits on \(n\) parallel calls each exceeding latency \(t\) with probability \(q\), then</p>
+<div class="math-display">\[P(\text{any call} &gt; t) = 1 - (1-q)^n \approx nq \quad \text{for small } nq\]</div>
+<p>The approximation exposes the design lever: page-level tail probability is roughly the product of fan-out and per-call tail probability, so halving either halves the user's exposure. Hedging attacks \(q\) directly: issuing a duplicate request after a delay set near p95 and taking the first response converts the tail probability to roughly the probability that both copies are slow, at a load cost near the fraction of requests that cross the hedge delay. Percentiles of sums behave counter-intuitively: the p99 of a sum of independent latencies is generally less than the sum of p99s, because independent tails rarely coincide, but shared causes — a slow availability zone, a contended lock, a GC pause on a shared host — correlate the tails and push the sum toward the pessimistic bound. Aggregation must therefore merge histograms, never average percentiles: averaging per-instance p99s weights a idle instance equally with a saturated one and discards the distribution shape entirely.</p>
+<h3 id="second-worked-example-hypothetical-sensitivity-to-fan-out-and-hedging">Second worked example (hypothetical): sensitivity to fan-out and hedging</h3>
+<p>Hypothetical: a search page fans out to 40 shards, each with p50 8 ms and p99 120 ms. The probability at least one shard exceeds 120 ms is \(1 - 0.99^{40} \approx 33\%\), so a third of searches wait beyond the component p99 even though every shard individually meets its target. Cutting fan-out to 10 shards through better partitioning drops that to about 9.6%. Hedging instead — duplicating shard requests still outstanding at 30 ms, roughly p95 — adds about 5% extra load while making a 120 ms outcome require both copies to be slow, with probability near \(0.01^2\) per shard under independence, collapsing page-level exposure to well under 1%. Sensitivity to correlation is the caveat: if slowness comes from a shared network path, both copies stall together and hedging buys load without relief, which is why hedges should target different replicas in different failure domains.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Segmentation failures hide tails inside healthy aggregates: a global p99 can look fine while one region, one client version, or one tenant tier suffers catastrophically, because percentiles over a mixture are dominated by the largest subpopulation. Always segment by endpoint, region, and client before declaring the tail healthy. Retry policies manufacture tail load: retrying the slowest 1% of requests against an already struggling dependency adds load exactly where the system is weakest, and without deadlines and retry budgets this becomes metastable failure. Queueing near saturation fattens the tail before it moves the median, so p50 stability during an incident is not reassurance. Histogram bucket choice silently caps accuracy: buckets far from the SLO threshold interpolate percentiles poorly where decisions are made, so place bucket boundaries densely around the threshold. Finally, optimising server p99 while network and rendering dominate user p99 is effort on the wrong term.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>Set latency SLOs as percentile plus threshold plus window (for example 99% under 300 ms over 30 days), measured at the edge or client.</li>
+<li>Never average or sum percentiles across instances or services; merge histograms or t-digests, then compute.</li>
+<li>Budget fan-out explicitly: if \(nq\) at your target percentile exceeds your error budget, reduce fan-out, hedge, cache, or render partially.</li>
+<li>Hedge only idempotent reads, after a delay near p95, to a different failure domain, with a global hedge budget capping extra load.</li>
+<li>Refuse to alert on percentiles whose window contains too few samples beyond the percentile; widen the window or lower the percentile.</li>
+<li>Segment percentiles by region, endpoint, and client version before concluding the tail is healthy.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://doi.org/10.1145/2408776.2408794">Dean and Barroso, The Tail at Scale, Communications of the ACM (2013)</a></li>
+<li><a href="https://prometheus.io/docs/practices/histograms/">Prometheus documentation: Histograms and summaries</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>p50 typical, p99 tail; at 100k QPS p99 = 1,000 slow req/s.</li>
@@ -594,7 +650,7 @@ fan-out 5 -&gt; ~5%;  hedging + deadlines -&gt; tail bounded by budget</code></p
 <li>Measure latency at the edge/client; SLO as percentile + window.</li>
 </ul></article><nav class='pager'><a href='0027-latency-vs-throughput-vs-bandwidth.html'>&larr; Latency vs throughput vs bandwidth</a><a class='next' href='0029-little-s-law-and-queueing-intuition.html'>Little's Law and queueing intuition &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#percentiles-are-order-statistics-with-sample-size-consequences'>Percentiles are order statistics, with sample-size consequences</a><a class='toc-3' href='#second-worked-example-hypothetical-sensitivity-to-fan-out-and-hedging'>Second worked example (hypothetical): sensitivity to fan-out and hedging</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

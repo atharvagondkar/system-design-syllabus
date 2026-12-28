@@ -4,6 +4,9 @@
 <title>Availability maths: nines, composite availability · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="availability-maths-nines-composite-availability">Availability maths: nines, composite availability</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Availability maths: nines, composite availability</span></nav><div class='page-meta'>2 · Fundamentals · 1,525 words · ~8 min read</div><article><h1 id="availability-maths-nines-composite-availability">Availability maths: nines, composite availability</h1>
 <blockquote>2.2 Performance concepts · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Availability is the fraction of time, or of requests, for which a system meets its service-level objective. It is quoted in "nines": 99.9% (three nines), 99.99% (four nines). Composite availability computes end-to-end availability from components: serial dependencies multiply, parallel redundancy combines via failure probabilities.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Nines convert vague reliability ambition into downtime budgets and architecture obligations. Each additional nine cuts allowed downtime tenfold and typically multiplies cost and complexity: three nines is achievable with multi-AZ redundancy and automated failover; four nines demands eliminating manual recovery and most single-region risks; five nines is a research-grade operational commitment few systems honestly meet. Quoting a target without its budget and mechanism is marketing.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>99.9%   ~43 min down/month    99.99%  ~4.3 min/month
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">99.9% ~43 min down/month 99.99% ~4.3 min/month</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">99.95% ~21.6 min/month 99.999% ~26 s/month</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Serial: A = A1 x A2 x A3 (0.999^3 ~ 99.7%)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Parallel: A = 1 - (1-A1)(1-A2) (redundancy buys nines, at cost)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>99.9%   ~43 min down/month    99.99%  ~4.3 min/month
 99.95%  ~21.6 min/month       99.999% ~26 s/month
 Serial:   A = A1 x A2 x A3     (0.999^3 ~ 99.7%)
-Parallel: A = 1 - (1-A1)(1-A2) (redundancy buys nines, at cost)</code></pre>
+Parallel: A = 1 - (1-A1)(1-A2) (redundancy buys nines, at cost)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Downtime budgets:</p>
 <pre><code>availability   downtime/month   downtime/year
@@ -595,6 +612,19 @@ async + queue: A = 99.97%  (provider outage = delay, not failure)</code></pre>
 <p>A: Separate SLIs: responding successfully vs not losing acknowledged data.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Availability engineering turns these numbers into operating practice through service-level objectives and error budgets. An SLO such as 99.95% successful requests over a rolling 30 days creates a budget that product and engineering spend jointly: feature launches, risky migrations and experiments consume budget, while reliability work replenishes it. Burn-rate alerting pages when consumption threatens exhaustion before the window ends, replacing noisy threshold alerts on raw error counts. Dependency SLOs should be negotiated and monitored the same way, since composite maths shows a chain is only as strong as its serial links; where a provider cannot meet the needed level, architecture must decouple from it. Availability also interacts with latency and correctness SLIs — a fast wrong answer is not available in any sense users accept — so mature SLOs bundle success, latency and freshness per critical journey. In interviews, presenting the target, its downtime budget, the composite calculation and the budget policy demonstrates the full discipline rather than a lone percentage.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Availability arithmetic rests on two definitions that must not be conflated: time-based availability, the fraction of a window the service is up, and request-based availability, the fraction of requests meeting the objective. They diverge when downtime coincides with peak traffic — a 10-minute outage at peak can fail more requests than an hour at night — so SLOs are normally request-based, with error budget \(E=(1-A_{\text{SLO}})\times N_{\text{requests}}\). Downtime equivalents follow from the window: allowed downtime \(D=(1-A)\times T\), giving 43.2 minutes per 30-day month at 99.9%, 4.32 minutes at 99.99%, and 25.9 seconds at 99.999%. Composite rules are exact only under independence: series components multiply, \(A=\prod A_i\); parallel components combine as \(A=1-\prod(1-A_i)\); and a \(k\)-of-\(n\) quorum uses the binomial sum</p>
+<div class="math-display">\[A_{k\text{-of-}n}=\sum_{j=k}^{n}\binom{n}{j}A^{j}(1-A)^{n-j}\]</div>
+<p>which for three nodes at 99% each needing two gives about 99.97% — redundancy converting two-nines parts into nearly four-nines system, provided failures are uncorrelated. Burn-rate alerting derives from the budget: consuming budget at rate \(b\) times the sustainable rate exhausts a 30-day budget in \(30/b\) days, so paging thresholds pair fast burn (for example 14.4\(\times\) over an hour) with slow burn to catch both outages and creeping degradation.</p>
+<p><strong>Second worked example (hypothetical).</strong> A service handles 200M requests/month with a 99.95% SLO, an error budget of \(0.0005\times200\text{M}=100{,}000\) failed requests. Its path serially depends on an API tier at 99.99%, a database at 99.95% and a third-party verifier at 99.9%, compositing to \(0.9999\times0.9995\times0.999\approx99.84\%\) — already below target before its own bugs, predicting roughly 320,000 failures and budget exhaustion three times over. Sensitivity: making the verifier optional with a degraded path (cached verification) removes it from the series product for most requests, lifting composite availability to about 99.94%; adding a second database replica with automated failover to reach 99.99% database availability then yields about 99.98%, inside budget with headroom. Each nine of improvement required an architectural change, not tuning.</p>
+<p>Edge cases: planned maintenance excluded from measurement inflates reported availability while users still suffer; measuring only successful health checks misses partial degradation where 5% of requests fail; latency objectives matter because a response after the client deadline is a failure wearing a success code; correlated failures — one bad deploy to all replicas — invalidate the independence assumption behind every formula above; and error budgets spent entirely on reliability theatre starve feature work, while budgets ignored convert SLOs into decoration. Tail effects also bite: availability quoted monthly hides a single catastrophic hour that dominates user perception.</p>
+<p>Decision rules: state availability as request-based SLO with window, latency bound and measurement point; compute the series product of all hard dependencies before promising a target, and refuse targets the product cannot support; spend budget deliberately — freeze risky launches when burn rate threatens exhaustion, and use surplus budget for velocity; alert on burn rate, not raw error counts; and price each additional nine explicitly in redundancy, automation and operational staffing before committing.</p>
+<p>Error-budget policy gives the maths organisational teeth: when budget remains, teams ship faster and run chaos experiments; when it is exhausted, reliability work pre-empts features until burn rate recovers. Multi-window burn alerts balance sensitivity against paging fatigue, pairing a short window for acute incidents with a long window for slow leaks. Report availability with its measurement definition attached, because a figure without window, latency bound and exclusion policy cannot be compared across teams or vendors, and quietly invites gaming.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>Google SRE Book, service level objectives: https://sre.google/sre-book/service-level-objectives/</li>
+<li>Google SRE Workbook, alerting on SLOs: https://sre.google/workbook/alerting-on-slos/</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>99.9/99.95/99.99/99.999% ≈ 43.2 min / 21.6 min / 4.3 min / 26 s per month.</li>
@@ -604,7 +634,7 @@ async + queue: A = 99.97%  (provider outage = delay, not failure)</code></pre>
 <li>Tier targets per operation by failure cost.</li>
 </ul></article><nav class='pager'><a href='0036-single-point-of-failure-analysis.html'>&larr; Single point of failure analysis</a><a class='next' href='0038-durability-vs-availability-vs-consistency-vocabulary.html'>Durability vs availability vs consistency vocabulary &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

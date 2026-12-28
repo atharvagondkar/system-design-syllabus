@@ -4,6 +4,9 @@
 <title>Compression: gzip/brotli/zstd trade-offs · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,44 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="compression-gzip-brotli-zstd-trade-offs">Compression: gzip/brotli/zstd trade-offs</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 2 · Fundamentals &rsaquo; <span>Compression: gzip/brotli/zstd trade-offs</span></nav><div class='page-meta'>2 · Fundamentals · 1,571 words · ~8 min read</div><article><h1 id="compression-gzip-brotli-zstd-trade-offs">Compression: gzip/brotli/zstd trade-offs</h1>
 <blockquote>2.2 Performance concepts · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Compression encodes data in fewer bytes by exploiting redundancy, trading CPU (and sometimes latency) for bandwidth and storage. <strong>gzip</strong> (DEFLATE) is the universal baseline. <strong>Brotli</strong> compresses text/web assets better at higher CPU cost, designed for HTTP content encoding. <strong>zstd</strong> offers a wide speed/ratio range with very fast decompression, dominant in storage, logs and streaming systems.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Compression is buying bandwidth with CPU. It wins when bytes are expensive (egress fees, mobile links, disk IOPS) and data is redundant (text, JSON, logs — often 5–10x reducible). It loses when data is already compressed (JPEG, video, encrypted payloads — near-zero gain), when payloads are tiny (overhead, dictionary warmup), or when CPU/latency is the scarce resource.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Static assets: build-time brotli (high quality) --&gt; CDN --&gt; browser
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="134" y="35" text-anchor="middle">Static assets: build-time brotli</text>
+<text class="dg-text" x="134" y="52" text-anchor="middle">(high quality)</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">CDN</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">browser</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="132" text-anchor="middle">Dynamic JSON: edge gzip/zstd (moderate level)</text>
+<line class="dg-arrow" x1="406" y1="128" x2="454" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="132" text-anchor="middle">client</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="216" text-anchor="middle">Logs/events: zstd batch</text>
+<line class="dg-arrow" x1="406" y1="212" x2="454" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="216" text-anchor="middle">storage (smaller, cheaper retention)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Skip: already-compressed media, tiny payloads, encrypted data.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Static assets: build-time brotli (high quality) --&gt; CDN --&gt; browser
 Dynamic JSON:  edge gzip/zstd (moderate level) --&gt; client
 Logs/events:   zstd batch --&gt; storage (smaller, cheaper retention)
-Skip: already-compressed media, tiny payloads, encrypted data.</code></pre>
+Skip: already-compressed media, tiny payloads, encrypted data.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Relative characteristics (orders of magnitude, text data):</p>
 <pre><code>algorithm  ratio vs gzip   compress speed   decompress speed   typical home
@@ -601,6 +631,19 @@ media:         already compressed -&gt; serve as-is</code></pre>
 <p>A: Text/JSON/logs 5–10x; binaries modest; media/encrypted ~1x. State per data type.</p>
 <h2 id="deeper-mechanics">Deeper mechanics</h2>
 <p>Compression at the database and storage-engine layer follows the same economics with different constants. Columnar stores compress each column with encodings matched to its type — dictionary for low-cardinality strings, delta for timestamps, frame-of-reference for integers — achieving ratios general-purpose codecs cannot on structured data. LSM-tree stores compress SSTable blocks, trading CPU during compaction and reads for smaller footprint and better cache density; block size tuning balances ratio against random-read amplification, since reading one record decompresses its whole block. Network protocols between services increasingly negotiate compression per message with size thresholds, and dictionary-based schemes shine for fleets of similar small RPC payloads. The interview pattern is consistent: identify redundancy, price bytes against CPU at the relevant link or disk, choose algorithm and level accordingly, and exclude incompressible data. Candidates who quote a single ratio for all data, or compress everything by default, reveal they have not measured either side of the trade.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Compression is an exchange rate between CPU seconds and bytes, so the governing inequality compares transfer time saved against codec time spent. For payload \(S\), ratio \(r\) (compressed size \(S/r\)), link bandwidth \(B\), and compress/decompress throughputs \(v_c\) and \(v_d\), end-to-end latency improves only when</p>
+<div class="math-display">\[\frac{S}{v_c}+\frac{S}{rB}+\frac{S}{v_d} &lt; \frac{S}{B} \quad\Longleftrightarrow\quad \frac{1}{v_c}+\frac{1}{v_d} &lt; \frac{1-1/r}{B}\]</div>
+<p>On a 10 Mbps mobile link (\(B=1.25\) MB/s) with \(r=6\), the right side is enormous and almost any codec wins; on a 25 Gbps datacentre link (\(B\approx3\) GB/s) the inequality fails for gzip-class speeds, and compression there is justified only by egress pricing, storage cost, or cache density, never by latency. Ratio itself is bounded by entropy: text and JSON carry redundancy from repeated keys and skewed byte distributions, which LZ77 match-finding plus Huffman or ANS entropy coding exploits, whereas encrypted or already-compressed bytes are near-uniform, so \(r\approx1\) and framing can make output larger. Brotli's static dictionary of common web strings and larger window raise \(r\) on HTML/CSS/JS; zstd's tunable levels and trained dictionaries raise \(r\) on small similar messages where a cold window otherwise finds no matches; both decompress fast because decoding is mostly table lookups and copies.</p>
+<p><strong>Second worked example (hypothetical).</strong> An API serves 8,000 QPS of 12 KB JSON. Uncompressed egress is \(8{,}000\times12\text{ KB}=96\) MB/s \(\approx768\) Mbps. Sensitivity across codecs, all hypothetical: gzip \(r=5.5\) gives 140 Mbps at 60 MB/s/core compress throughput, needing \(96/60=1.6\) cores; brotli quality 5, \(r=6.5\), gives 118 Mbps but at 15 MB/s/core needs 6.4 cores; zstd level 3, \(r=5.8\), gives 132 Mbps at 250 MB/s/core, needing 0.4 cores. If payloads shrink to 800 B, ratio falls toward \(r\approx2\) from framing and dictionary warmup, egress saving drops below 400 Mbps while per-request CPU overhead stays, and a 1 KB threshold wins. If the same responses move inside one datacentre on 25 Gbps links, none of these latencies matter and the cheapest CPU option, or none, is correct.</p>
+<p>Edge cases: compressing after encryption yields \(r\approx1\); compressing responses that mix secrets with attacker-controlled input leaks secret length through ciphertext size (the CRIME/BREACH class), so such responses need padding, separation, or no compression. Decompression bombs expand small inputs by orders of magnitude, requiring caps on decompressed size and streaming decode. Batch compression in message systems improves ratio with batch size but adds linger latency; per-message compression of tiny events can expand them. Level selection is asymmetric: brotli quality 11 may be a hundred times slower to compress than quality 5 for a few percent ratio, which is rational only when compression happens once at build time and decompression happens millions of times from a CDN.</p>
+<p>Decision rules: pre-compress static assets with brotli at high quality; compress dynamic text above about 1 KB with zstd low levels or gzip at the edge; use zstd with dictionaries for fleets of small similar messages and for logs/storage where ratio prices retention; skip media, archives and encrypted payloads; always state ratio, CPU cores and link speed together, and benchmark on production payloads because corpus, level and size move every constant.</p>
+<p>Measurement discipline separates credible answers from folklore: benchmark ratio and throughput on representative production payloads, including the long tail of large responses, and report CPU cost per gigabyte alongside bytes saved. Content negotiation must handle clients that advertise brotli but mishandle it through intermediaries, and caches must key variants on the encoding header or they will serve brotli bytes to gzip-only clients. Streaming compression with periodic flush points trades ratio for latency in server-sent events and log shipping, and should be tuned explicitly.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>Zstandard official site and format documentation: https://facebook.github.io/zstd/</li>
+<li>Brotli compressed data format, RFC 7932: https://www.rfc-editor.org/rfc/rfc7932</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Compression buys bandwidth/storage with CPU; text 5–10x, media ~1x.</li>
@@ -610,7 +653,7 @@ media:         already compressed -&gt; serve as-is</code></pre>
 <li>Account CPU cores in the design, not just bytes saved.</li>
 </ul></article><nav class='pager'><a href='0032-serialisation-formats-json-protobuf-avro-parquet.html'>&larr; Serialisation formats: JSON, Protobuf, Avro, Parquet</a><a class='next' href='0034-stateless-vs-stateful-services.html'>Stateless vs stateful services &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

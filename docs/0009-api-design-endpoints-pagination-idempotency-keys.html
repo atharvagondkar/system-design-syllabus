@@ -4,6 +4,9 @@
 <title>API design: endpoints, pagination, idempotency keys · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="api-design-endpoints-pagination-idempotency-keys">API design: endpoints, pagination, idempotency keys</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 1 · Interview method &amp; communication &rsaquo; <span>API design: endpoints, pagination, idempotency keys</span></nav><div class='page-meta'>1 · Interview method &amp; communication · 1,650 words · ~8 min read</div><article><h1 id="api-design-endpoints-pagination-idempotency-keys">API design: endpoints, pagination, idempotency keys</h1>
 <blockquote>1.2 Estimation &amp; API design · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>API design is the contract between clients and system: resources and endpoints, request/response shapes, status and error semantics, pagination, versioning, and safety under retries. Two properties carry most weight in interviews: <strong>pagination</strong> that stays correct and cheap as data grows, and <strong>idempotency</strong> — the guarantee that repeating a request has the same effect as issuing it once, essential because networks force retries.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The API reveals the data model. Endpoints named around resources (<code>POST /posts</code>, <code>GET /users/{id}/timeline</code>) with cursor pagination imply a keyed store and stable ordering; offset pagination over a mutating feed implies duplicates and skipped items. Idempotency keys reveal whether you have thought about the moment a client times out after the server committed — the exact moment double-charges and duplicate posts are born.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Client --POST /orders (Idempotency-Key: k)--&gt; API gateway
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Validate + auth</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Dedupe on key k</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Cursor page: limit+1</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client --POST /orders (Idempotency-Key: k)--&gt; API gateway
                                                   |
                                                   v
                                       +-----------+-----------+
@@ -549,7 +563,7 @@
                                                   |
                                                   v
                                           Service --&gt; DB
-Response: status + error code + next_cursor (opaque)</code></pre>
+Response: status + error code + next_cursor (opaque)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Resource modelling basics: nouns for resources, HTTP verbs for actions, status codes with meaning (201 created, 409 conflict, 422 validation, 429 rate-limited with <code>Retry-After</code>). Keep responses minimal and explicit about ordering.</p>
 <p>Pagination options:</p>
@@ -605,6 +619,23 @@ Keys expire after e.g. 24h; scope keys per account/endpoint</code></pre>
 <p>A: PUT full replacement (idempotent), PATCH partial (make it idempotent by setting absolute values, not increments), POST create/action.</p>
 <p><strong>Q: How do clients handle 429?</strong></p>
 <p>A: Honour <code>Retry-After</code>, exponential backoff with jitter; server sheds load before queues explode.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="pagination-cost-and-the-exactly-once-illusion-formalised">Pagination cost and the exactly-once illusion, formalised</h3>
+<p>Offset pagination asks the store to produce and discard \(O + L\) rows for offset \(O\) and page size \(L\), so cost grows linearly with depth while the useful output stays fixed; at \(O = 10^6\) and \(L = 20\) the read amplification is \(50{,}000\times\). Cursor pagination replaces depth with a seek: an index on the sort key positions at the cursor in \(O(\log N)\) comparisons and scans \(L + 1\) entries, so cost is essentially independent of how deep the client has scrolled. The catch is that the cursor encodes a position in a specific ordering, so the ordering must be total — appending a unique tiebreaker such as the primary key to a timestamp sort is not decoration, because equal timestamps without a tiebreaker make page boundaries ambiguous and silently drop or repeat rows sharing that timestamp.</p>
+<p>Idempotency addresses a different impossibility. A client that times out cannot distinguish "request never arrived" from "committed but response lost", so exactly-once delivery is unattainable; what is attainable is exactly-once effect, by making replays harmless. If each logical operation carries a key \(k\) stored atomically with its effect, then for any number of retries the state transition satisfies</p>
+<div class="math-display">\[\text{apply}(k, x) \circ \text{apply}(k, x) = \text{apply}(k, x),\]</div>
+<p>which is the algebraic statement clients actually need. The storage cost is one row per logical write retained for the retry horizon: at \(10{,}000\) writes/s and a 24-hour retention that is \(864\) million key rows, itself a partitioned, TTL-expired table — so scope keys to costly duplicates.</p>
+<h3 id="second-worked-example-and-sensitivity-hypothetical">Second worked example and sensitivity (hypothetical)</h3>
+<p>Hypothetical order API: 3,000 orders/s peak, average order value moderate, clients on mobile networks with a \(2\%\) timeout-after-commit rate. Without idempotency keys, about \(60\) orders/s would be at risk of duplication on retry — \(5.2\) million ambiguous orders a day, each needing detection and refund handling. With keys retained 24 hours, the key store holds \(3{,}000 \times 86400 \approx 259\) million entries at steady state; at roughly \(200\) bytes per entry including index overhead that is about \(52\) GB, trivially partitioned by key hash. Sensitivity: shortening retention to one hour cuts storage to about \(2.2\) GB but fails the client that retries after a day offline with a queued order, recreating duplicates for exactly the users on the worst networks. Lengthening to seven days costs about \(360\) GB and covers weekly retry patterns. The retention decision is therefore a product decision about the longest plausible client retry window, priced in gigabytes, Pagination sensitivity is similar: capping page size at \(20\) versus \(200\) changes response payload and database scan tenfold, so the cap belongs in the contract, not in client goodwill.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Concurrent duplicates are the sharp edge: two retries arriving simultaneously must not both execute, so the key insertion needs a unique constraint and the loser must wait for or read the winner's stored response, not fail with a bare conflict that invites a third attempt. Key reuse with a different body must be rejected, since silently returning the first response to a different request corrupts client state invisibly. Cursors leak if unsigned and predictable, letting clients enumerate positions or forge access to other tenants' ranges, so sign them and bind them to the authenticated principal and query parameters; a cursor minted for one filter set replayed against another should error, not return nonsense. Mutable sort keys break cursor stability — ranking by a score that updates between pages reshuffles boundaries — so snapshot the ranked identifier list and page over the snapshot. Finally, error semantics are part of safety: a \(500\) on a validation failure teaches clients to retry a request that can never succeed, amplifying load during incidents.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<p>Default to cursor pagination whenever the collection mutates or depth can exceed a few hundred rows; reserve offset for shallow, stable, admin-style tables where page jumps are a genuine requirement, and cap offset depth regardless. Require idempotency keys on every POST whose duplicate effect costs money, inventory, or user-visible duplication, scope keys per account and endpoint, store a request hash beside the response, and retain keys beyond the maximum client retry horizon. Make PATCH set absolute values rather than increments so it is naturally replay-safe. Version only breaking changes, add fields freely, and never change a field's meaning in place. Treat rate-limit responses, retry guidance, and a single error shape as contract surface from the first version, because retrofitting them breaks the clients who needed them most.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>IETF, RFC 9110, HTTP Semantics: https://www.rfc-editor.org/rfc/rfc9110.html</li>
+<li>Stripe, Idempotent Requests (API documentation): https://docs.stripe.com/api/idempotent_requests</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Resources + verbs; meaningful status codes; one error shape with retryable flag.</li>
@@ -614,7 +645,7 @@ Keys expire after e.g. 24h; scope keys per account/endpoint</code></pre>
 <li>Cap page size; version breaking changes; additive fields are free.</li>
 </ul></article><nav class='pager'><a href='0008-powers-of-two-and-data-size-fluency.html'>&larr; Powers of two and data-size fluency</a><a class='next' href='0010-data-model-first-entities-keys-access-patterns.html'>Data model first: entities, keys, access patterns &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#pagination-cost-and-the-exactly-once-illusion-formalised'>Pagination cost and the exactly-once illusion, formalised</a><a class='toc-3' href='#second-worked-example-and-sensitivity-hypothetical'>Second worked example and sensitivity (hypothetical)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
