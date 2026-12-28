@@ -58,6 +58,10 @@ def inline(s):
     s = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", s)
     s = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)",
                lambda m: '<a href="%s">%s</a>' % (m.group(2).replace('"', "%22"), m.group(1)), s)
+    # autolink bare URLs (e.g. plain-text Sources lists), not inside href=""
+    s = re.sub(r'(?<!href=")(?<!>)(https://[^\s<\)\]]+)',
+               lambda m: '<a href="%s">%s</a>' % (m.group(1).rstrip(".,;"), m.group(1).rstrip(".,;"))
+               + m.group(1)[len(m.group(1).rstrip(".,;")):], s)
     # 6. restore protected tokens
     s = re.sub(r"\x00(\d+)\x00", lambda m: tokens[int(m.group(1))], s)
     return s
