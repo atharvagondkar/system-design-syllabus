@@ -4,6 +4,9 @@
 <title>MCP/A2A gateway placement and identity/policy enforcement in cloud · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,10 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h2 id="definition">Definition</h2>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>MCP/A2A gateway placement and identity/policy enforcement in cloud</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,797 words · ~9 min read</div><article><h2 id="definition">Definition</h2>
 <p>An MCP/A2A gateway is the controlled entry point through which agents discover and call tools (MCP, Model Context Protocol) and other agents (A2A, Agent2Agent protocol). Placement means deciding where that gateway runs, central platform account, per-region, per-customer VPC, or sidecar beside the agent, and identity/policy enforcement means authenticating the agent and the human on whose behalf it acts, authorising each tool call, and auditing it. In cloud deployments the gateway typically sits in a hub account or shared VPC, fronted by the cloud load balancer, with private connectivity to tool backends.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">MCP/A2A gateway placement and</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">identity/policy enforcement in cloud</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -544,7 +561,7 @@
            |  identity/policy enforcement in cloud  |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Tools are where agents stop talking and start doing: reading databases, sending email, moving money. The gateway is the checkpoint where "the model asked for it" becomes "policy allowed it." Without it, every agent holds its own tool credentials, policy is reimplemented per team, and audit is archaeology across logs. With it, one place answers who called what, with whose authority, and whether the call was within budget and scope.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -580,6 +597,29 @@ residency       = tool data must not transit regions the data class forbids</cod
 <p><strong>Q: How do you prevent privilege amplification via A2A?</strong> A: Scoped delegation tokens naming both agents and limits, enforced at the gateway; the delegate never exceeds the delegator's authority.</p>
 <p><strong>Q: What identity does the tool server see?</strong> A: Short-lived downstream credentials minted by the gateway for that call, not the user's raw token; audience-bound to that server.</p>
 <p><strong>Q: Gateway down: fail open or closed?</strong> A: Closed for state-changing tools, with cached policy allowing read-only degradation only where risk assessment permits.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="policy-checks-are-a-queueing-problem">Policy checks are a queueing problem</h3>
+<p>A gateway adds service time to every tool call, so size it like any other tier. If agents generate \(\lambda\) tool calls per second and one gateway replica evaluates policy in mean time \(t_p\) seconds, utilisation per replica with \(c\) replicas is</p>
+<div class="math-display">\[\rho=\frac{\lambda t_p}{c},\qquad W_q \approx \frac{\rho}{1-\rho}\,t_p\]</div>
+<p>using a rough single-server approximation for waiting time \(W_q\). Suppose \(\lambda=4{,}000\) calls per second and policy evaluation, including token validation and a cached policy lookup, takes \(1.5\) ms. Offered load is \(6\) Erlangs; with \(c=10\) replicas, \(\rho=0.6\) and queueing delay stays near \(2.25\) ms. Remove caching so each check calls a remote policy store at \(12\) ms, and offered load becomes \(48\) Erlangs: the same ten replicas saturate completely, queues explode, and agents time out although tool backends are idle. The lesson is that policy locality is a capacity feature. Signed bundles cached in memory, token validation with locally cached signing keys, and argument checks compiled to fast predicates keep \(t_p\) in low milliseconds; per-call remote lookups convert the gateway into the system bottleneck.</p>
+<h3 id="a-second-deployment-retail-order-agents">A second deployment: retail order agents</h3>
+<p>Imagine a retailer whose shopping and returns agents make \(9\) tool calls per completed task and handle \(25\) tasks per second at seasonal peak, giving \(\lambda=225\) calls per second. Each call carries about \(3\) KB of arguments and \(18\) KB of results, so gateway throughput is roughly \(4.7\) MB per second, modest for bandwidth but relevant for logging: full argument and result capture would write about \(410\) GB daily. Redacting payloads and logging hashes plus metadata at \(400\) bytes per call cuts that to about \(7.8\) GB daily, a fiftyfold reduction that also shrinks breach exposure. Sensitivity: if a new recommendation tool returns \(180\) KB of product data per call, result traffic rises tenfold for that tool and response-size filtering becomes mandatory; truncating to the top \(20\) items with identifiers, letting the agent fetch details selectively, restores the original profile. If task rate doubles instead, policy replicas scale linearly, but downstream inventory APIs with a \(300\) request-per-second quota become the binding limit, so gateway rate limits must be set from tool quotas, not gateway capacity.</p>
+<h3 id="edge-cases-in-enforcement">Edge cases in enforcement</h3>
+<p>Clock skew breaks token expiry checks across regions; allow a small, documented leeway and monitor skew rather than widening validity silently. Policy bundle rollouts can split the fleet, with two regions enforcing different refund caps during propagation; version every decision in the audit record so discrepancies are explainable. Tool discovery is an attack surface: a malicious or compromised tool server advertising a familiar name with broader arguments must be pinned by identity and schema hash. A2A delegation chains need depth limits, because \(A\to B\to C\) loops can burn budget while each individual hop looks authorised. Streaming tool results complicate response filtering, since sensitive fields may arrive after early chunks have already reached the agent.</p>
+<h3 id="enforcement-thresholds">Enforcement thresholds</h3>
+<ul>
+<li>If policy evaluation p95 exceeds \(5\) ms, then move policy and signing keys into local cache before adding gateway replicas.</li>
+<li>If gateway utilisation at peak exceeds \(\rho=0.7\), then scale replicas or shed low-priority batch agents; queueing delay grows nonlinearly beyond that point.</li>
+<li>If a tool response exceeds \(64\) KB, then require pagination or field selection at the gateway rather than forwarding raw payloads.</li>
+<li>If delegation depth would exceed \(3\) hops, then deny the call and require the originating agent to act directly.</li>
+<li>If policy bundle versions differ across regions for more than \(10\) minutes, then freeze state-changing tools in the lagging region.</li>
+</ul>
+<p>Regional failover deserves rehearsal with real tokens: when traffic shifts, cached signing keys, policy bundles, and tool connections must already exist in the receiving region, otherwise the first minutes after failover combine cold caches with peak load and produce the very latency spike the design was meant to avoid.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://cloud.google.com/gemini-enterprise-agent-platform/govern/configure-model-armor">Configure Model Armor on a gateway</a></li>
+<li><a href="https://modelcontextprotocol.io/docs/draft/learn/architecture">Model Context Protocol architecture</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Gateway = authn, per-call authz, budgets, credential brokering, audit.</li>
@@ -602,7 +642,7 @@ residency       = tool data must not transit regions the data class forbids</cod
 <li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0467-agent-runtime-choices-per-cloud-agentcore-runtime-harness-vs-agent-runtime-vs-fo.html'>&larr; Agent runtime choices per cloud: AgentCore Runtime/Harness vs Agent Runtime vs Foundry Agents vs own containers</a><a class='next' href='0469-rag-deployment-per-cloud-ingestion-vector-search-grounding-services.html'>RAG deployment per cloud: ingestion, vector/search, grounding services &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#policy-checks-are-a-queueing-problem'>Policy checks are a queueing problem</a><a class='toc-3' href='#a-second-deployment-retail-order-agents'>A second deployment: retail order agents</a><a class='toc-3' href='#edge-cases-in-enforcement'>Edge cases in enforcement</a><a class='toc-3' href='#enforcement-thresholds'>Enforcement thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

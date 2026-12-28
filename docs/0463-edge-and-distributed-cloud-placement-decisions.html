@@ -4,6 +4,9 @@
 <title>Edge and distributed cloud placement decisions · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,10 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h2 id="definition">Definition</h2>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Edge and distributed cloud placement decisions</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,738 words · ~9 min read</div><article><h2 id="definition">Definition</h2>
 <p>Edge and distributed cloud placement is the decision of where compute and data physically run along a spectrum: central cloud regions, provider edge locations and points of presence, metro or 5G edge zones, customer premises, and the device itself. Services such as AWS Wavelength and Local Zones, Azure Edge Zones and private MEC, and Google Distributed Cloud Edge place infrastructure closer to users or equipment than a region. Placement is driven by latency budgets, bandwidth cost, data residency, and disconnected operation, and it is paid for in fleet fragmentation: every additional placement tier is another fleet to patch, observe, and keep consistent.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Edge and distributed cloud placement</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">decisions</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -544,7 +561,7 @@
            |               decisions                |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Light in fibre travels roughly 100 km per millisecond round trip once routing overhead is included, so geography is a hard floor under latency. If a control loop needs a 10 ms round trip, the compute must sit within a few hundred kilometres, no matter how fast the code is. But most applications do not need that: a 50-100 ms budget is served by a well-chosen region. Edge placement earns its complexity only when physics, bandwidth economics, or regulation rules the region out, and the first design task is proving which constraint actually binds.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -579,6 +596,28 @@ max_distance_km   approx network_budget_ms x 100   (round-trip fibre, optimistic
 <p><strong>Q: How does state work across edge sites?</strong> A: Partition or replicate asynchronously with explicit conflict rules; synchronous consensus across sites negates the latency benefit.</p>
 <p><strong>Q: How do you operate 100 edge sites safely?</strong> A: Signed versioned artifacts, staged rollout rings with automatic rollback, per-site health telemetry, and infrastructure defined as code per site class.</p>
 <p><strong>Q: Edge versus CDN?</strong> A: A CDN caches content near users; edge compute runs your logic near users or equipment. Many designs use both for different slices.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="latency-budgets-are-percentiles-and-queueing-eats-them">Latency budgets are percentiles, and queueing eats them</h3>
+<p>The distance derivation must be done at the percentile the SLO promises, with queueing included. Total latency decomposes as</p>
+<div class="math-display">\[T_{p99} = T_{\text{client}} + T_{\text{network}} + T_{\text{queue}} + T_{\text{service}}\]</div>
+<p>and \(T_{\text{queue}}\) is the treacherous term: for a server at utilisation \(\rho\), mean waiting time scales as \(\rho/(1-\rho)\) times service time, so moving from \(\rho = 0.5\) to \(\rho = 0.9\) multiplies queueing delay roughly ninefold. Edge sites, being small, run hotter and have less statistical multiplexing, so their queueing term is worse than a region's at the same average load — proximity buys network milliseconds and spends some back on queueing. Bandwidth placement has a cleaner test: shipping raw data costs \(B \cdot c_e\) monthly for \(B\) GB at egress price \(c_e\), while edge filtering that retains fraction \(f\) costs edge compute \(C_{\text{edge}}\) plus \(f B c_e\); filtering wins when \(C_{\text{edge}} &lt; (1-f) B c_e\). Fleet size enters linearly in operations cost but superlinearly in failure probability: with per-site monthly incident probability \(q\), the chance at least one of \(n\) sites is in incident is \(1-(1-q)^n\), near-certain for large fleets, so per-site automation is a precondition, not a maturity goal.</p>
+<h3 id="second-example-retail-shelf-cameras-across-300-stores">Second example: retail shelf cameras across 300 stores</h3>
+<p>Hypothetical: a retailer wants shelf-gap detection from \(8\) cameras per store across \(300\) stores, each camera streaming \(4\) Mbps. Raw backhaul per store is \(32\) Mbps sustained, about \(10.4\) TB per month per store; at USD 0.02/GB blended transit and egress, that is roughly USD 208 per store monthly, USD 62k fleet-wide, before cloud inference. Edge inference on a small GPU per store costing USD 140/month amortised plus operations sends only gap events and thumbnails, \(f \approx 0.004\), cutting transfer to under USD 1 per store. Edge wins on bandwidth alone: \(140 &lt; (1-0.004) \times 208 \approx 207\). Sensitivity: if camera bitrate drops to \(1.5\) Mbps with better codecs, raw cost falls to about USD 78 per store and central inference wins unless latency or residency binds; if stores rise to \(1{,}500\), fleet operations dominate — at \(q = 2\%\) per site-month, expect about \(30\) site incidents monthly, requiring automated rollback and spares logistics whose cost must enter \(C_{\text{edge}}\). Latency, notably, never binds here: shelf gaps tolerate minutes, so this is a bandwidth placement masquerading as an edge-AI decision.</p>
+<h3 id="placement-failure-modes">Placement failure modes</h3>
+<p>Small edge clusters sized for average load saturate during the exact events they exist for, such as a store-wide promotion. Model or config rollout to hundreds of sites without rings turns a bad artifact into a fleet-wide outage within an hour. Edge state that is authoritative for inventory or safety diverges during WAN outages and needs a merge rule decided in advance. Physical security is weaker: stolen or tampered nodes must not yield credentials usable elsewhere. Time synchronisation and certificate renewal are recurring fleet incidents. Finally, unit compute cost at the edge is typically several times regional cost, so workloads placed there for fashion quietly tax every request.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If regional p99 latency meets the budget with \(30\%\) headroom, then stay regional; edge complexity needs a binding constraint.</li>
+<li>If \(C_{\text{edge}} \ge (1-f) B c_e\) and latency does not bind, then process centrally and revisit when bitrates or prices move.</li>
+<li>If edge utilisation would exceed \(\rho = 0.7\) at peak, then add capacity or shed work to the region; queueing will erase the proximity gain.</li>
+<li>If fleet size exceeds \(50\) sites, then require staged rollout rings with automatic rollback before further deployment.</li>
+<li>If edge writes can conflict with regional state, then define the merge rule and test a \(72\)-hour disconnection before launch.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/local-zones/latest/ug/what-is-aws-local-zones.html">AWS Local Zones user guide</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/extended-zones/faq">Microsoft Azure Extended Zones FAQ</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Fibre floor: about 100 km per ms round trip, optimistic.</li>
@@ -595,7 +634,7 @@ max_distance_km   approx network_budget_ms x 100   (round-trip fibre, optimistic
 <li>Google Cloud Documentation, Google Distributed Cloud (software only) for bare metal (formerly Anthos clusters on bare metal): https://docs.cloud.google.com/kubernetes-engine/distributed-cloud/bare-metal/docs</li>
 </ul></article><nav class='pager'><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>&larr; Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a><a class='next' href='0464-case-design-a-multi-cloud-ai-platform-with-per-cloud-model-access.html'>Case: design a multi-cloud AI platform with per-cloud model access &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#latency-budgets-are-percentiles-and-queueing-eats-them'>Latency budgets are percentiles, and queueing eats them</a><a class='toc-3' href='#second-example-retail-shelf-cameras-across-300-stores'>Second example: retail shelf cameras across 300 stores</a><a class='toc-3' href='#placement-failure-modes'>Placement failure modes</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

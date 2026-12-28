@@ -53,3 +53,25 @@ if(act==='chatgpt')open('https://chatgpt.com/?q='+encodeURIComponent('Explain th
 if(act==='claude')open('https://claude.ai/new?q='+encodeURIComponent('Explain this: '+t),'_blank');
 bar.hidden=true});
 })();
+addEventListener('scroll',()=>{const h=document.documentElement;const p=h.scrollTop/(h.scrollHeight-h.clientHeight||1)*100;const el=document.getElementById('progress');if(el)el.style.width=p+'%'});
+// KaTeX auto-render (scripts are deferred; run once both have loaded)
+(function(){
+function renderMath(){
+  if(window.renderMathInElement){
+    renderMathInElement(document.body,{
+      delimiters:[
+        {left:'\\[',right:'\\]',display:true},
+        {left:'\\(',right:'\\)',display:false},
+        {left:'$$',right:'$$',display:true},
+        {left:'$',right:'$',display:false}
+      ],
+      throwOnError:false,
+      ignoredTags:['script','noscript','style','textarea','pre','code','option']
+    });
+  }else{
+    document.body.classList.add('no-katex');
+  }
+}
+if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',function(){setTimeout(renderMath,0)})}
+else{setTimeout(renderMath,0)}
+})();

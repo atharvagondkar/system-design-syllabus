@@ -4,6 +4,9 @@
 <title>Multi-cloud design: when it pays, when it's a tax · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,10 +534,21 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h2 id="definition">Definition</h2>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Multi-cloud design: when it pays, when it's a tax</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,727 words · ~9 min read</div><article><h2 id="definition">Definition</h2>
 <p>Multi-cloud design means running a workload, or a portfolio of workloads, across two or more public cloud providers as a deliberate architecture choice. It ranges from a weak form, different applications on different clouds, through active-passive disaster recovery across providers, to the strong form where the same service runs active-active on two clouds and traffic can shift between them. The decision is economic and organisational as much as technical: it buys negotiating leverage, regulatory placement options, and provider-outage insurance, and it charges for them in duplicated platform work, lowest-common-denominator services, data movement, and split expertise.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">when it pays, when it's a tax</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -543,7 +557,7 @@
            |     when it pays, when it's a tax      |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Multi-cloud is insurance, and like insurance it looks wasteful until the day it pays out. The premium is not the second cloud bill; it is the permanent tax of building everything twice: identity, networking, observability, deployment pipelines, and on-call fluency in two control planes. Teams often buy this insurance against a provider outage, then discover their real outages come from their own deployments, which now exist in two variants. The honest question is which specific risk the second cloud removes, and whether that risk is worth a permanent 20-40% platform overhead, a commonly observed range in hypothetical planning estimates.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -580,6 +594,28 @@ adopt if benefit &gt; multi_cloud_cost over the planning horizon, with named num
 <p><strong>Q: How do you keep an exit credible without running two clouds?</strong> A: Infrastructure as code, open formats for data export, containerised workloads, rehearsed restore into the alternate cloud, and contractual egress terms negotiated in advance.</p>
 <p><strong>Q: Where does egress bite?</strong> A: Cross-cloud replication, backups, analytics scans, and model traffic; price bytes moved per month in the design, not after the first bill.</p>
 <p><strong>Q: Active-active across providers: what consistency model?</strong> A: Usually eventual with conflict rules per entity, or single-writer per partition with writer placement per region; strong consistency across clouds pays intercontinental latency on every write.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="break-even-probability-for-the-second-cloud">Break-even probability for the second cloud</h3>
+<p>Strip the decision to its insurance core. Let \(T\) be the annual multi-cloud tax (duplicated platform engineers, tooling, egress, training), \(L\) the loss from a provider-level event that multi-cloud would actually avert, and \(p\) the annual probability of such an event. Ignoring leverage and revenue terms, adoption breaks even at</p>
+<div class="math-display">\[p^{*} = \frac{T}{L}\]</div>
+<p>The discipline is in \(L\): it is not total outage loss, only the slice the second cloud removes. If most historical downtime came from bad deploys, expired certificates and data corruption — faults that replicate faithfully to both clouds — then \(L\) may be a fifth of headline outage cost, and \(p^{*}\) rises fivefold. Egress deserves its own line because it scales with success: cross-cloud replication of a dataset with daily change \(\Delta\) costs roughly \(365 \cdot \Delta \cdot c_e\) annually at egress price \(c_e\) per GB, so a \(400\) GB daily change at USD 0.08/GB is about USD 11.7k per year, but analytics scans reading \(30\) TB monthly across the boundary cost USD 28.8k and grow with the data, not with the architecture diagram.</p>
+<h3 id="second-example-a-payments-processor-weighs-active-passive-across-providers">Second example: a payments processor weighs active-passive across providers</h3>
+<p>Hypothetical: a payments processor estimates \(T =\) USD 520k per year (two platform engineers partially duplicated, dual observability and security tooling, egress, on-call training). A provider-region event costs USD 1.4M in credits and churn, but postmortems attribute only \(35\%\) of past downtime to provider causes, so avertable \(L \approx\) USD 490k and \(p^{*} = 520/490 \approx 1.06\) — the insurance cannot pay even if the event happens yearly. Adding negotiating leverage worth USD 150k annually at contract renewal lowers effective \(T\) to USD 370k and \(p^{*}\) to \(0.76\), still implausible. Sensitivity: if a regulator imposes USD 4M penalties for provider-concentration failure, \(L\) becomes USD 4.49M and \(p^{*}\) drops to \(0.12\), at which point active-passive is clearly justified; if the tax can be cut to USD 260k by running the secondary as a cold restore target rather than warm standby, \(p^{*}\) falls to \(0.53\) on outage maths alone and the exit-credibility argument may carry it. The numbers show why identical architectures are rational for a bank and wasteful for a SaaS firm.</p>
+<h3 id="where-the-tax-hides">Where the tax hides</h3>
+<p>Identity federation and policy parity consume more effort than compute duplication; every guardrail must be expressed twice and tested twice. Managed-service features adopted casually in one cloud — a queue's ordering guarantee, a database's failover semantics — become exit blockers discovered during the incident. On-call runbooks diverge, so the secondary cloud is operated by whoever remembers it. Commitments split across two providers reach discount tiers more slowly in both. Data-residency evidence must be produced per provider, doubling audit surface. A single CI system or DNS provider quietly reintroduces the shared fate the spend was meant to remove. Contract terms matter as much as architecture here: egress waivers and termination assistance negotiated before signing are worth more than any portability layer added afterwards. Renewal dates on the two providers should be staggered so leverage exists at least once a year.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If \(p^{*}\) exceeds \(0.3\) on outage maths alone, then require a named regulatory, customer or leverage term to proceed.</li>
+<li>If avertable loss \(L\) cannot be separated from self-inflicted downtime in postmortems, then fix deploy safety before buying a second cloud.</li>
+<li>If cross-cloud egress would exceed \(10\%\) of the tax \(T\), then re-architect data placement before signing anything.</li>
+<li>If the secondary has not served production traffic or a full restore in \(6\) months, then classify it as an exit plan, not resilience.</li>
+<li>If splitting commitments forfeits a discount tier in both clouds, then add the forfeited discount to \(T\) explicitly.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.cloud.google.com/architecture/hybrid-multicloud-patterns-and-practices/partitioned-multicloud-pattern">Google Cloud partitioned multicloud pattern</a></li>
+<li><a href="https://docs.cloud.google.com/architecture/hybrid-multicloud-patterns-and-practices/one-page-view">Google Cloud hybrid and multicloud architecture patterns</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Name the driver first: outage, regulation, placement, leverage, acquisition, best-of-breed.</li>
@@ -595,7 +631,7 @@ adopt if benefit &gt; multi_cloud_cost over the planning horizon, with named num
 <li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
 </ul></article><nav class='pager'><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>&larr; Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a><a class='next' href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#break-even-probability-for-the-second-cloud'>Break-even probability for the second cloud</a><a class='toc-3' href='#second-example-a-payments-processor-weighs-active-passive-across-providers'>Second example: a payments processor weighs active-passive across providers</a><a class='toc-3' href='#where-the-tax-hides'>Where the tax hides</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

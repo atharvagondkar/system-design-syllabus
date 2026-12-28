@@ -4,6 +4,9 @@
 <title>Restricted-egress and private-data-access design for customer environments · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,10 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h2 id="definition">Definition</h2>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Restricted-egress and private-data-access design for customer environments</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,786 words · ~9 min read</div><article><h2 id="definition">Definition</h2>
 <p>Restricted-egress design assumes a deployment may not call the public internet, or may call only an allow-listed set of endpoints, while private-data-access design ensures the product reaches customer data through private networking with customer-controlled identity and keys. Together they define how software operates inside a customer environment without exfiltrating data or depending on external services: private endpoints for cloud services, VPC/VNet peering or PrivateLink-style connections, egress proxies with domain allow-lists, and data access via scoped roles rather than copied datasets.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Restricted-egress and private-data-</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">access design for customer</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -544,7 +561,7 @@
            |       access design for customer       |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Security teams think in terms of paths: if the software can reach the internet, a bug or compromise can send data there; if it cannot, whole classes of exfiltration and command-and-control die by construction. Designing for restricted egress forces every external dependency to justify itself. Model APIs, package registries, licence servers, telemetry endpoints, and even DNS resolution become explicit decisions with named endpoints, rather than ambient assumptions inherited from SaaS development.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -581,6 +598,29 @@ verify:   egress logs reviewed, canary destinations alert if ever contacted</cod
 <p><strong>Q: Allow-list versus air-gap?</strong> A: Allow-list named endpoints through an egress proxy when updates and licensing need a path; air-gap only when the product truly operates offline and patch lag is acceptable.</p>
 <p><strong>Q: How do you verify egress policy works?</strong> A: Deny-by-default firewall, logged denials with alerting, and periodic tests attempting non-allow-listed destinations from workloads.</p>
 <p>Time and name services are easy to forget: workloads still need trustworthy NTP, private DNS resolution, and certificate renewal inside the boundary, so the design includes internal time sources, split-horizon DNS zones, and a private certificate authority or pre-provisioned certificates with monitored expiry. A restricted-egress deployment that fails because certificates expired and renewal required the internet has confused strictness with fragility.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mirror-freshness-versus-bandwidth">Mirror freshness versus bandwidth</h3>
+<p>Restricted egress turns artifact distribution into a synchronisation budget. If the internal registry mirror must receive \(D\) GB of changed images weekly over a link or transfer window allowing \(B\) Mbps for \(H\) hours, feasibility requires</p>
+<div class="math-display">\[\frac{8D}{3600\,H} \le B \quad\text{(Mbps)},\qquad T_{sync}=\frac{8D}{B}\ \text{seconds}\]</div>
+<p>A platform with \(14\) container images averaging \(1.9\) GB, rebuilt weekly with \(35\%\) layer churn, changes about \(9.3\) GB weekly. Over a \(25\) Mbps allow-listed path that transfers in roughly \(50\) minutes, fine for a nightly window. Sensitivity: adding a self-hosted model of \(140\) GB changes the picture completely; even at \(100\) Mbps the initial transfer needs about \(3.1\) hours, and monthly model updates of similar size collide with change freezes. Delta updates, quantised weights, or shipping the model on encrypted media for first install become architectural choices, not optimisations. The same arithmetic governs log export: verbose agent traces at \(60\) GB daily cannot leave through a \(10\) Mbps reviewed channel, which caps at about \(108\) GB daily before overhead and would consume most of it, forcing summarisation at source.</p>
+<h3 id="a-second-environment-pharmaceutical-research-platform">A second environment: pharmaceutical research platform</h3>
+<p>Imagine a drug-discovery agent inside a pharmaceutical company's Azure tenant, reaching literature and compound data through private endpoints, with no public internet route. Research queries average \(1{,}900\) daily, each retrieving about \(40\) documents of \(60\) KB, so internal retrieval traffic is roughly \(4.6\) GB daily, trivial beside the compound database scans behind it. The sensitive flow is outbound: scientists want weekly exports of aggregated findings, reviewed by data governance, capped at \(50\) MB per export. Designing the product around that cap means aggregation and redaction happen inside, with export manifests listing every field. Sensitivity: if query volume grows tenfold through automation, private-endpoint throughput still holds, but per-query audit logging at \(25\) KB per query reaches \(475\) MB daily and retention of seven years implies about \(1.2\) TB of audit data, which must be budgeted and lifecycle-managed. If a new external literature source is approved, it enters through a one-way ingestion staging area with malware scanning, not by opening egress from the agent subnet.</p>
+<h3 id="subtle-leaks-and-breakages">Subtle leaks and breakages</h3>
+<p>DNS tunnelling and overly permissive resolver forwarding can exfiltrate data in query names even when HTTP egress is denied, so resolver logs deserve the same review as firewall logs. Certificate revocation checks, licence beacons in third-party libraries, and crash-reporting SDKs create hidden dependencies that either fail noisily or, worse, succeed through an overlooked path. Private endpoints shift failure modes to DNS: a misconfigured private zone silently routes traffic to public endpoints or nowhere. Backup replication to another region may violate residency even when primary processing is compliant. Support screen-sharing sessions can become an unmonitored data channel unless contractually and technically constrained.</p>
+<h3 id="egress-thresholds">Egress thresholds</h3>
+<ul>
+<li>If weekly artifact churn cannot sync inside the approved window at \(70\%\) of link capacity, then adopt delta updates or reduce image count before go-live.</li>
+<li>If denied-egress attempts exceed a baseline of a few per day, then investigate as a security signal rather than tuning the allow-list reflexively.</li>
+<li>If audit and trace volume would exceed the reviewed export channel, then summarise and redact inside the boundary by design.</li>
+<li>If a dependency requires public DNS, revocation, or telemetry endpoints, then mirror or disable it explicitly in the deployment manifest.</li>
+<li>If private-endpoint DNS resolution is not tested from every subnet, then block release; silent public routing is a residency breach.</li>
+</ul>
+<p>Key management follows the same boundary logic: customer-held keys with rotation tested inside the account prevent a vendor-side compromise from decrypting stored data, but they also create a failure mode where key-policy mistakes lock the product out of its own database, so break-glass key recovery must be rehearsed with the customer present.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints.html">AWS PrivateLink VPC endpoints</a></li>
+<li><a href="https://cloud.google.com/vpc-service-controls/docs/overview">Google Cloud VPC Service Controls overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Classify every outbound dependency: eliminate, mirror, allow-list, optional.</li>
@@ -603,7 +643,7 @@ verify:   egress logs reviewed, canary destinations alert if ever contacted</cod
 <li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0472-forward-deployed-architecture-deploying-into-the-customer-s-cloud-account-vpc.html'>&larr; Forward-deployed architecture: deploying into the customer's cloud account/VPC</a><a class='next' href='0474-security-review-readiness-questionnaires-pen-tests-compliance-evidence.html'>Security review readiness: questionnaires, pen tests, compliance evidence &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mirror-freshness-versus-bandwidth'>Mirror freshness versus bandwidth</a><a class='toc-3' href='#a-second-environment-pharmaceutical-research-platform'>A second environment: pharmaceutical research platform</a><a class='toc-3' href='#subtle-leaks-and-breakages'>Subtle leaks and breakages</a><a class='toc-3' href='#egress-thresholds'>Egress thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Forward-deployed architecture: deploying into the customer's cloud account/VPC · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,10 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h2 id="definition">Definition</h2>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Forward-deployed architecture: deploying into the customer's cloud account/VPC</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,756 words · ~9 min read</div><article><h2 id="definition">Definition</h2>
 <p>Forward-deployed architecture is delivering your product inside the customer's cloud account or VPC rather than as a multi-tenant SaaS. The vendor supplies software, deployment automation, and often embedded engineers; the customer supplies the account, network, identity, and data. Variants include a dedicated vendor-managed account per customer, deployment into a customer-owned subscription/project, and fully air-gapped on-premises installs. The architecture must assume restricted permissions, customer-controlled networking and keys, and an upgrade and support model that works without vendor access to customer data.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">deploying into the customer's cloud</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">account/VPC</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -544,7 +561,7 @@
            |              account/VPC               |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>SaaS asks the customer to trust your environment; forward deployment asks you to operate inside theirs. That inverts many defaults: you cannot assume internet egress, admin rights, your chosen regions, or even visibility into logs when something breaks. In exchange, data never leaves the customer's boundary, which unlocks regulated industries and large enterprises whose security review would otherwise end the deal. The engineering challenge is building one product that installs like an appliance and upgrades like a service.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -581,6 +598,28 @@ fleet_view     = per-customer version, config drift, health (metadata only)</cod
 <p><strong>Q: How do you prevent snowflake installs?</strong> A: One deployment unit with declarative configuration for customer values; drift detection; no manual per-customer changes.</p>
 <p><strong>Q: Identity model?</strong> A: Customer-issued workload identity with inspectable least-privilege roles; vendor access break-glass, time-boxed, approved, and audited.</p>
 <p>Fleet visibility deserves its own design: a vendor-side registry recording each installation's version, configuration hash, health status, and support window, containing metadata only and no customer content. Without that registry, security patching becomes guesswork about which customers run the vulnerable build, and end-of-life notices reach the wrong people. With it, the vendor can prioritise outreach, prove patch coverage to auditors, and plan backports from data rather than anecdotes from account teams.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="fleet-rollout-time-is-the-real-release-constraint">Fleet rollout time is the real release constraint</h3>
+<p>In SaaS, deployment time is minutes; in customer-cloud fleets, release duration is dominated by approval windows. If \(F\) installations upgrade in waves of \(w\) customers per week, with a soak period of \(t_s\) weeks between waves, total rollout time is approximately</p>
+<div class="math-display">\[T_{rollout}\approx \left\lceil \frac{F}{w} \right\rceil + t_s\left(\left\lceil \frac{F}{w} \right\rceil -1\right)\]</div>
+<p>For \(F=120\) customers, \(w=15\) per week, and one-week soaks, that is \(8\) waves and about \(15\) weeks from first to last customer. A critical security fix therefore cannot rely on the normal train; it needs an expedited path with pre-approved change templates, or the exposure window is measured in months. Support burden scales similarly: if each installation generates incidents at rate \(\lambda_i\) per month and version diversity multiplies diagnosis time by factor \(v\), staffing need grows with \(F \times \lambda_i \times v\), not with user count. Reducing \(v\) through support-window discipline is as valuable as reducing incident rate. This maths should be shown to sales before customer-cloud is promised at SaaS prices, because the fleet, not the code, is the product being operated.</p>
+<h3 id="a-second-fleet-manufacturing-quality-inspection">A second fleet: manufacturing quality inspection</h3>
+<p>Suppose a vendor deploys vision inspection into \(38\) factories, each on its own cloud project with local GPU nodes for line-side inference. Images stay on site; only defect metadata and model updates cross the boundary. Each factory produces \(2.1\) million inspected items daily, and inference at \(14\) ms per item needs about \(8.2\) GPU-hours of pure compute daily per site, comfortably inside two nodes once redundancy is included. Model updates are \(6\) GB bundles; pushing to all sites over factory links averaging \(40\) Mbps effective throughput takes about \(20\) minutes per site if uncontended, but change windows allow only one line stoppage weekly, so the constraint is scheduling, not bandwidth. Sensitivity: doubling camera resolution quadruples pixels, pushing inference toward \(45\) ms per item and daily compute near \(26\) GPU-hours, forcing a third node per factory or a distilled model. If instead factory count doubles to \(76\) with the same team, rollout waves and per-site certificate renewals double, while a centralised fleet registry with automated expiry alerts becomes the difference between routine operations and spreadsheet chaos.</p>
+<h3 id="edges-that-appear-only-inside-customer-boundaries">Edges that appear only inside customer boundaries</h3>
+<p>Customer identity providers differ in claim names and group semantics, so authorisation mapping must be configuration with tests, never hard-coded assumptions from the first deployment. Time synchronisation, proxy rules for package registries, and TLS inspection middleboxes break installers that worked in the vendor cloud. Quotas for GPUs, IP addresses, and load balancers are requested through customer processes with lead times measured in weeks; preflight must surface them before contract signature dates are promised. Data-residency rules may forbid even crash dumps leaving the account, so diagnostics need local redaction with customer preview. Finally, uninstall and exit are part of the architecture: exporting customer data and removing vendor resources cleanly is tested by procurement in regulated deals.</p>
+<h3 id="fleet-decision-rules">Fleet decision rules</h3>
+<ul>
+<li>If rollout to the full fleet would exceed \(8\) weeks, then fund an expedited security-patch path with pre-approved change records.</li>
+<li>If more than \(3\) major versions are simultaneously supported, then freeze new customer-specific features until the tail upgrades.</li>
+<li>If preflight finds quota, identity, or network blockers, then stop the install clock and escalate commercially rather than improvising workarounds.</li>
+<li>If a customer requests a configuration outside the declarative surface, then price it as a product change or decline it; never fork the deployment unit.</li>
+<li>If telemetry is disabled by the customer, then require scheduled diagnostics bundles in the contract so support remains possible.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler">Google Kubernetes Engine cluster autoscaler</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/aks/intro-kubernetes">Azure Kubernetes Service introduction</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Forward-deployed = your software, customer's account, keys, network, rules.</li>
@@ -603,7 +642,7 @@ fleet_view     = per-customer version, config drift, health (metadata only)</cod
 <li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0471-ai-cost-architecture-per-cloud-token-gpu-gateway-and-egress-economics.html'>&larr; AI cost architecture per cloud: token, GPU, gateway and egress economics</a><a class='next' href='0473-restricted-egress-and-private-data-access-design-for-customer-environments.html'>Restricted-egress and private-data-access design for customer environments &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#fleet-rollout-time-is-the-real-release-constraint'>Fleet rollout time is the real release constraint</a><a class='toc-3' href='#a-second-fleet-manufacturing-quality-inspection'>A second fleet: manufacturing quality inspection</a><a class='toc-3' href='#edges-that-appear-only-inside-customer-boundaries'>Edges that appear only inside customer boundaries</a><a class='toc-3' href='#fleet-decision-rules'>Fleet decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

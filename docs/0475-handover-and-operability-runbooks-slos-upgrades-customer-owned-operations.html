@@ -4,6 +4,9 @@
 <title>Handover and operability: runbooks, SLOs, upgrades, customer-owned operations · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,10 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h2 id="definition">Definition</h2>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Handover and operability: runbooks, SLOs, upgrades, customer-owned operations</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,748 words · ~9 min read</div><article><h2 id="definition">Definition</h2>
 <p>Handover and operability is the transfer of a deployed system, especially a forward-deployed or customer-cloud installation, to the team that will run it day to day, with the runbooks, SLOs, dashboards, upgrade procedures, and escalation paths needed to operate it without its builders. Customer-owned operations means the customer's staff hold the pager for infrastructure and first response, while the vendor supports the product layer under an agreed model. Operability is designed, not documented after the fact: health signals, safe defaults, and rehearsed procedures.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">runbooks, SLOs, upgrades, customer-</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">owned operations</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -544,7 +561,7 @@
            |            owned operations            |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A system is handed over when the receiving team can handle its three worst days, not its demo day: the failed upgrade, the expired certificate, the dependency outage at month-end peak. Documentation that has never been executed by the receiving team is a hypothesis. Real handover includes game days where customer operators run the runbooks while vendor engineers watch silently, because every ambiguity surfaces exactly then, while help is still in the room.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -581,6 +598,29 @@ error_budget      = (1 - SLO) x window   e.g. 99.9% monthly = about 43 minutes</
 <p><strong>Q: Where is the vendor/customer boundary?</strong> A: Explicit RACI per alert and change type: customer owns infrastructure and first response, vendor owns product defects and guidance, with tested break-glass access.</p>
 <p><strong>Q: How do upgrades stay safe in customer-owned ops?</strong> A: Preflight checks, verified backups, staged rollout with health gates, rehearsed rollback, and a supported-version matrix.</p>
 <p>Handover also needs a calendar: patch cadence, certificate renewal dates, backup restore test schedule, access review dates, and the next upgrade window, each with a named owner on the receiving side. Operability decays on schedule, so the recurring obligations transfer as dated commitments, not as advice in a closing presentation.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="burn-rate-turns-slos-into-staffing-decisions">Burn rate turns SLOs into staffing decisions</h3>
+<p>An error budget is only useful when converted into a rate. For SLO target \(S\) over a \(30\)-day window, allowed bad minutes are \((1-S)\times43{,}200\), and burn rate compares observed error ratio with the budgeted ratio:</p>
+<div class="math-display">\[B=\frac{\text{observed error ratio}}{1-S},\qquad T_{exhaust}=\frac{\text{remaining budget fraction}}{B}\times 30\ \text{days}\]</div>
+<p>At \(S=99.9\%\), the monthly budget is about \(43\) minutes. A dependency degradation causing \(2\%\) errors has \(B=20\), exhausting a full month of budget in roughly \(1.5\) days, which should page immediately rather than wait for a monthly report. Multi-window alerts, such as \(B&gt;14\) over one hour and \(B&gt;6\) over six hours, separate genuine incidents from brief blips. Handover must transfer these thresholds with the dashboards, because a customer team inheriting only a monthly SLO number will discover breaches after the budget is gone. Equally, toil maths belongs in the operating model: if manual tasks consume more than half of operator time, reliability work starves and the SLO becomes fiction.</p>
+<h3 id="a-second-handover-retail-demand-forecasting">A second handover: retail demand forecasting</h3>
+<p>Suppose a vendor hands a forecasting platform to a retailer's platform team ahead of peak season. The service runs \(240\) nightly batch jobs and serves store-level forecasts to \(1{,}800\) shops by \(06{:}00\). Freshness SLO is \(99\%\) of shops receiving forecasts by deadline over a rolling month, allowing about \(7\) missed shop-days per thousand, or roughly \(540\) shop-misses monthly across the estate. In rehearsal, operators restore from backup in \(52\) minutes against a \(60\)-minute recovery objective, but only because the rehearsal database is one third of production size; scaling the restore rate implies about \(2.6\) hours at full size, breaching the objective. Sensitivity: if data volume grows \(40\%\) during peak promotions, restore time approaches \(3.6\) hours unless incremental restore or warm standby is funded. If job count doubles through hourly refreshes, alert volume and runbook executions roughly double, so automation of the top three recurring failures must precede handover or the customer team drowns in toil during its first peak.</p>
+<h3 id="operability-gaps-that-rehearsals-expose">Operability gaps that rehearsals expose</h3>
+<p>Dashboards built for builders show pod restarts and queue depths, while operators need business impact: shops missing forecasts, claims stalled, orders delayed. Runbooks referencing vendor-internal tools are useless after access removal; every step must run with customer credentials. Escalation paths fail when named individuals change roles, so contacts need role-based aliases tested quarterly. Upgrade rehearsals in staging miss production data volume, licence limits, and network policy differences. Knowledge transfer sessions without reverse shadowing produce confidence without competence, and the gap surfaces during the first night incident.</p>
+<h3 id="handover-acceptance-rules">Handover acceptance rules</h3>
+<ul>
+<li>If burn rate exceeds \(14\) over one hour, then page the owning team immediately; do not wait for monthly SLO reporting.</li>
+<li>If restore rehearsal at production scale exceeds the recovery objective, then handover is incomplete until warm standby or faster restore is proven.</li>
+<li>If any alert lacks a runbook link or a named owning role, then delete the alert or write the runbook before go-live.</li>
+<li>If manual toil exceeds \(50\%\) of operator hours for two consecutive months, then fund automation before accepting new scope.</li>
+<li>If customer operators cannot complete an upgrade and rollback unaided in staging, then extend reverse shadowing rather than signing acceptance.</li>
+</ul>
+<p>Cost operability transfers too: customer teams need budget alerts, unit-cost dashboards, and authority to shed low-priority workloads, otherwise the first traffic spike becomes a finance incident. Include a monthly operations review template covering SLO burn, toil, upgrade status, certificate expiry, and upcoming capacity risks, chaired by the customer owner with vendor attendance by invitation. That rhythm keeps handover alive after the initial transfer team disperses.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/eks/latest/userguide/what-is-eks.html">Amazon EKS user guide</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/aks/intro-kubernetes">Azure Kubernetes Service introduction</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Handover = operators can run worst days unaided, rehearsed not documented.</li>
@@ -603,7 +643,7 @@ error_budget      = (1 - SLO) x window   e.g. 99.9% monthly = about 43 minutes</
 <li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0474-security-review-readiness-questionnaires-pen-tests-compliance-evidence.html'>&larr; Security review readiness: questionnaires, pen tests, compliance evidence</a><a class='next' href='0476-multi-tenancy-models-compared-saas-multi-tenant-vs-single-tenant-vs-customer-clo.html'>Multi-tenancy models compared: SaaS multi-tenant vs single-tenant vs customer-cloud &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#burn-rate-turns-slos-into-staffing-decisions'>Burn rate turns SLOs into staffing decisions</a><a class='toc-3' href='#a-second-handover-retail-demand-forecasting'>A second handover: retail demand forecasting</a><a class='toc-3' href='#operability-gaps-that-rehearsals-expose'>Operability gaps that rehearsals expose</a><a class='toc-3' href='#handover-acceptance-rules'>Handover acceptance rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

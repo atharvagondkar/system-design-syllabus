@@ -4,6 +4,9 @@
 <title>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,10 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h2 id="definition">Definition</h2>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,768 words · ~9 min read</div><article><h2 id="definition">Definition</h2>
 <p>A Well-Architected framework is a vendor-published set of design principles, pillars, and review questions used to audit a workload against accumulated operational experience. AWS Well-Architected has six pillars: operational excellence, security, reliability, performance efficiency, cost optimisation, and sustainability. Google Cloud's Architecture Framework covers system design, operational excellence, security/privacy/compliance, reliability, cost optimisation, and performance optimisation. Microsoft's Azure Well-Architected Framework has five pillars: reliability, security, cost optimisation, operational excellence, and performance efficiency. An architecture review is the working session that applies one of these frameworks to a specific system and produces prioritised findings, not a slide tour.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Well-Architected frameworks compared</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">(AWS/GCP/Azure) and architecture</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -544,7 +561,7 @@
            |    (AWS/GCP/Azure) and architecture    |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>These frameworks are checklists distilled from thousands of postmortems. Their value is not the pillar names, which everyone can recite, but the forcing function: each question demands evidence. "Are backups tested?" is answered with the date of the last restore drill and its measured recovery time, not with the existence of a backup job. Used well, a review finds the gap between the architecture diagram and the running system: the single-AZ database behind a multi-AZ front end, the alert nobody owns, the encryption key whose rotation would break the batch job.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -578,6 +595,28 @@ finding_closure = evidence of fix + re-test, not a ticket marked done</code></pr
 <p><strong>Q: A team says backups are enabled. What do you ask?</strong> A: When was the last restore, into what environment, how long did it take, and did the restored system pass application checks against the RTO and RPO?</p>
 <p><strong>Q: How do you handle a finding the team accepts?</strong> A: Record it as an explicit risk acceptance with an owner, expiry date, and the business reason, so it is a decision rather than an oversight.</p>
 <p><strong>Q: How often should reviews happen?</strong> A: Quarterly for critical workloads and at major architecture changes; automated advisor checks run continuously between human reviews.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="scoring-findings-so-sequencing-is-arithmetic">Scoring findings so sequencing is arithmetic</h3>
+<p>A review produces more findings than a quarter can fix, so rank by expected loss reduction per unit effort. For finding \(i\) with annual incident probability \(p_i\), loss per incident \(\ell_i\) (credits, churn, regulatory exposure), risk-reduction fraction \(\rho_i\) from the fix, and effort \(e_i\) in engineer-weeks:</p>
+<div class="math-display">\[\text{priority}_i = \frac{p_i \, \ell_i \, \rho_i}{e_i}\]</div>
+<p>This expected-value-per-week ranking routinely inverts pillar order: a boring backup-restore gap on a revenue system outranks an elegant performance finding. Evidence quality enters as a discount — a finding asserted without measurement carries wider uncertainty on \(p_i\), so the review should spend its first week converting the top five assertions into measurements (drill timings, error-budget burn, key ages) before committing remediation budget. There is also a portfolio effect: findings sharing a root cause, such as no infrastructure as code, should be bundled, because fixing the cause retires several \(\rho_i\) terms for one \(e_i\). Conversely, double-counting the same outage across reliability and operational-excellence findings inflates its priority; assign each loss scenario to exactly one finding.</p>
+<h3 id="second-example-a-claims-platform-review-sensitivity-on-probability">Second example: a claims platform review, sensitivity on probability</h3>
+<p>Hypothetical: an insurance claims platform review surfaces four high findings. (1) Single-AZ database: \(p = 0.25\)/yr, \(\ell =\) USD 600k, \(\rho = 0.85\), \(e = 6\) weeks, priority \(= 0.25 \times 600 \times 0.85 / 6 \approx\) USD 21.3k per week. (2) Untested restores: \(p = 0.10\), \(\ell =\) USD 900k, \(\rho = 0.7\), \(e = 2\), priority USD 31.5k per week — the drill programme goes first despite being "just testing". (3) Idle non-production spend of USD 18k monthly: certain saving, \(\rho = 0.8\), \(e = 1\), priority USD 172.8k per week annualised, so it is done immediately by whoever is free. (4) Long-lived admin keys: \(p = 0.03\), \(\ell =\) USD 2M, \(\rho = 0.9\), \(e = 3\), priority USD 18k per week. Sensitivity: if the database incident probability is really \(0.08\) because the AZ record is clean, its priority falls to USD 6.8k and key rotation jumps ahead; if regulators would fine USD 5M over the key finding, its priority triples to USD 45k and it leads the queue. The ranking is only as honest as \(p\) and \(\ell\), which is why the review records who supplied each number.</p>
+<h3 id="how-reviews-decay">How reviews decay</h3>
+<p>Findings closed by ticket status rather than re-test reappear next cycle wearing new wording. Advisor-tool output pasted into the report inflates finding counts with configuration trivia while architectural risks go unlisted. Reviewing only the flagship workload leaves the acquired subsidiary's estate unexamined for years. Risk acceptances without expiry dates become permanent by inertia. Scores averaged across pillars hide a single catastrophic pillar behind five healthy ones — report the minimum, not the mean. Finally, a review cadence tied to the calendar rather than to change misses the redesign that invalidated last quarter's conclusions. Reviewers who also own the remediation budget tend to soften findings, so separating assessment from funding, even informally, measurably sharpens the report. Publishing closure evidence where other teams can reuse it turns one workload's fix into a reusable pattern.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If a finding's priority exceeds twice the median, then schedule it this quarter with a named owner or record explicit risk acceptance.</li>
+<li>If evidence for a high finding is older than \(90\) days, then re-measure before funding remediation.</li>
+<li>If two findings share a root cause, then bundle them and rank the bundle once.</li>
+<li>If any pillar contains an unmitigated customer-commitment risk, then report the workload red regardless of other pillars.</li>
+<li>If a risk acceptance passes its expiry date, then it returns to the finding list automatically at the next review.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html">AWS Well-Architected Framework welcome</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/well-architected/">Microsoft Azure Well-Architected Framework</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>AWS: 6 pillars, sustainability included, domain lenses. GCP: 6 areas incl. system design. Azure: 5 pillars.</li>
@@ -593,7 +632,7 @@ finding_closure = evidence of fix + re-test, not a ticket marked done</code></pr
 <li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
 </ul></article><nav class='pager'><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>&larr; Quotas, limits and capacity planning per cloud</a><a class='next' href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#scoring-findings-so-sequencing-is-arithmetic'>Scoring findings so sequencing is arithmetic</a><a class='toc-3' href='#second-example-a-claims-platform-review-sensitivity-on-probability'>Second example: a claims platform review, sensitivity on probability</a><a class='toc-3' href='#how-reviews-decay'>How reviews decay</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>AI platforms compared: Amazon Bedrock + AgentCore vs Gemini Enterprise Agent Platform vs Microsoft Foundry · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,10 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h2 id="definition">Definition</h2>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>AI platforms compared: Amazon Bedrock + AgentCore vs Gemini Enterprise Agent Platform vs Microsoft Foundry</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,800 words · ~9 min read</div><article><h2 id="definition">Definition</h2>
 <p>The three hyperscalers now sell a full agent platform, not just model APIs. Amazon Bedrock provides managed foundation models and knowledge bases; Amazon Bedrock AgentCore adds agent runtime, memory, identity, gateway, and observability components. Google's Gemini Enterprise Agent Platform, built on Vertex AI, combines Gemini models with Agent Runtime (formerly Vertex AI Agent Engine), agent development tooling, and enterprise search and grounding. Microsoft Foundry, the evolution of Azure AI Foundry, unifies model catalogue, agent service, evaluations, and governance under Azure identity and policy. Comparing them means comparing the whole stack: models, runtime, tools, memory, evals, identity, networking, and how much of your architecture each one wants to own.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Amazon Bedrock + AgentCore vs Gemini</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Enterprise Agent Platform vs Microsoft</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -544,7 +561,7 @@
            | Enterprise Agent Platform vs Microsoft |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Choosing an AI platform is choosing where your agents live, whose identity system they use, and which console your security team audits. Model quality differences narrow and leapfrog quarterly; platform gravity, data residency, VPC integration, audit logging, and procurement terms, persists for years. The practical question is rarely "which platform is best" and usually "which platform fits the cloud where our data and identity already are, and what do we keep portable in case that changes."</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -579,6 +596,28 @@
 <p><strong>Q: How do you limit lock-in?</strong> A: Own prompts, evals, and tool schemas; gateway in front of model calls; OpenTelemetry traces; accept lock-in only where managed integration is the value.</p>
 <p><strong>Q: When would you run two platforms?</strong> A: A specific model or grounding capability wins on evals for a bounded workload, routed through the gateway, while the primary platform hosts the rest.</p>
 <p><strong>Q: What must legal verify?</strong> A: Data retention, training use, subprocessors, regional processing, and audit log availability for the exact service tier.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="total-platform-cost-is-tokens-plus-gravity">Total platform cost is tokens plus gravity</h3>
+<p>Compare platforms on annualised total cost, not token list price. For workload volume \(V\) tokens per year at blended price \(p\), plus data-movement cost \(G\) (egress, replication, re-ingestion of grounding corpora), integration and identity work \(I\) amortised over the commitment, and expected exit cost \(p_e E\):</p>
+<div class="math-display">\[C_{\text{platform}} = V p + G + \frac{I}{H} + p_e E\]</div>
+<p>Token price dominates only at high \(V\); for many enterprise agent workloads \(V p\) is surprisingly small next to \(G\) and \(I\), which is the quantitative form of "data gravity decides". Quality enters through task success rate \(s\): cost per successful task is \(C/(N s)\) for \(N\) tasks, so a model \(20\%\) dearer per token that lifts success from \(0.78\) to \(0.86\) is still dearer per outcome, because \(1.2/0.86 \approx 1.395\) exceeds \(1/0.78 \approx 1.282\); it would need success near \(0.94\) to break even, which is why the division must be done rather than gestured at. Provisioned throughput changes the shape again: it converts variable token cost into a fixed floor, worthwhile only above a utilisation threshold exactly analogous to compute commitments, with the added risk that model generations turn over faster than commitment terms.</p>
+<h3 id="second-example-a-manufacturer-scoring-three-platforms-for-support-agents">Second example: a manufacturer scoring three platforms for support agents</h3>
+<p>Hypothetical: a manufacturer runs \(N = 2.4\) million support-agent tasks yearly, averaging \(3{,}100\) tokens each, so \(V \approx 7.44\) billion tokens. Platform A (incumbent cloud, data already resident): blended \(p =\) USD 4.10 per million tokens, \(V p \approx\) USD 30.5k, \(G \approx\) USD 4k, \(I/H =\) USD 60k, success \(s = 0.81\). Platform B (rival cloud, better evals): \(p =\) USD 3.60, \(V p \approx\) USD 26.8k, but grounding corpus replication and egress \(G =\) USD 38k, dual identity integration \(I/H =\) USD 140k, \(s = 0.85\). Cost per successful task: A totals USD 94.5k over \(1.944\)M successes \(\approx\) USD 0.0486; B totals USD 204.8k over \(2.04\)M \(\approx\) USD 0.1004 — the "better, cheaper model" costs double per outcome once gravity is priced. Sensitivity: if volume grows tenfold, \(V p\) becomes USD 305k versus USD 268k and B's token advantage (USD 37k) still does not cover its USD 114k gravity penalty; B wins only if success gap widens to roughly \(s_B = 0.93\) at current volume, or if the corpus moves to B for other reasons, collapsing \(G\) and \(I\). Platform C, in the Microsoft estate the firm lacks, is excluded on identity cost before scoring begins.</p>
+<h3 id="comparison-traps">Comparison traps</h3>
+<p>Benchmark scores quoted by vendors use their prompts, their guardrail settings and their region; your eval set in your residency boundary is the only comparable number. Agent runtime features demo well but may not support your framework version, VPC topology or audit-log retention. Memory and session services store conversation data whose retention and deletion semantics need legal review per platform. Tool-calling and structured-output reliability differ more between models than headline reasoning scores suggest. Regional availability of a named model lags announcements by months. Commitment discounts tied to a platform's token spend can strand budget if a better model appears elsewhere mid-term.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If \(G + I/H\) exceeds \(V p\) for a challenger platform, then token-price comparisons are irrelevant; decide on gravity and success rate.</li>
+<li>If cost per successful task differs by under \(10\%\) between platforms, then choose the incumbent-cloud option and spend effort on evals.</li>
+<li>If provisioned throughput utilisation would sit below \(60\%\) at forecast volume, then stay on-demand regardless of discount headline.</li>
+<li>If prompts, evals or traces cannot be exported in open formats, then add a full rebuild estimate to \(E\) before signing.</li>
+<li>If the winning model is unavailable in a required region, then it scores zero for that workload, not "coming soon".</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html">Amazon Bedrock AgentCore overview</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference">Microsoft Foundry capability reference</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Bedrock+AgentCore: AWS gravity, partner models. Gemini platform: first-party models, Google data. Foundry: OpenAI access, Microsoft estate.</li>
@@ -601,7 +640,7 @@
 <li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0464-case-design-a-multi-cloud-ai-platform-with-per-cloud-model-access.html'>&larr; Case: design a multi-cloud AI platform with per-cloud model access</a><a class='next' href='0466-managed-model-api-vs-self-hosted-vllm-on-gpu-node-pools-per-cloud.html'>Managed model API vs self-hosted vLLM on GPU node pools, per cloud &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#total-platform-cost-is-tokens-plus-gravity'>Total platform cost is tokens plus gravity</a><a class='toc-3' href='#second-example-a-manufacturer-scoring-three-platforms-for-support-agents'>Second example: a manufacturer scoring three platforms for support agents</a><a class='toc-3' href='#comparison-traps'>Comparison traps</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

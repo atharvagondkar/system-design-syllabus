@@ -4,6 +4,9 @@
 <title>Migration patterns: rehost, replatform, refactor, retire — and strangler fig · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,10 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h2 id="definition">Definition</h2>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,674 words · ~8 min read</div><article><h2 id="definition">Definition</h2>
 <p>Cloud migration patterns describe how much of an application changes as it moves. The classic set, from AWS's 7 Rs, includes retire (switch off), retain (keep on premises), rehost (lift-and-shift to cloud VMs), relocate (move hypervisor-level, such as VMware to cloud), replatform (lift, tinker, and shift, for example to a managed database), repurchase (replace with SaaS), and refactor (re-architect for cloud-native services). The strangler fig pattern is an incremental replacement strategy: route traffic through a facade, implement new slices behind it one at a time, and shrink the legacy system until it can be retired.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">rehost, replatform, refactor, retire -</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">and strangler fig</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -544,7 +561,7 @@
            |           and strangler fig            |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Migration is a portfolio decision, not a per-application beauty contest. Most estates contain applications nobody should refactor: stable, low-change systems whose value is that they work. Rehosting them buys data-centre exit and hardware refresh avoidance quickly. Refactoring pays only where change velocity, scale elasticity, or unit cost will repay months of engineering. The strangler fig exists because big-bang rewrites of revenue systems have a notorious failure record; slicing by business capability keeps the system earning while it changes underneath.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -581,6 +598,28 @@ refactor if (annual_saving + velocity_value) x horizon &gt; refactor_cost - reho
 <p><strong>Q: Why do migrations cost more than expected?</strong> A: Dual-running, licence terms, data transfer and egress, right-sizing skipped, and the landing zone and operating model arriving after the first wave.</p>
 <p><strong>Q: How do you sequence waves?</strong> A: Foundations first, then low-risk applications to prove the platform, then coupled systems with their dependencies mapped; hardest last only if the deadline allows.</p>
 <p><strong>Q: When is retain the right answer?</strong> A: Latency to local equipment, residency or air-gap rules, or a system near end-of-life where migration spend cannot be recovered.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="payback-horizon-decides-the-r-application-by-application">Payback horizon decides the R, application by application</h3>
+<p>For one application, compare rehost and refactor over horizon \(H\) years. Refactor costs extra effort \(\Delta E\) up front, saves \(\Delta r\) per year in run cost, and adds velocity value \(v\) per year (faster change, fewer incidents). It pays when</p>
+<div class="math-display">\[H \, (\Delta r + v) &gt; \Delta E \qquad\Longleftrightarrow\qquad H^{*} = \frac{\Delta E}{\Delta r + v}\]</div>
+<p>with \(H^{*}\) the break-even horizon. Discounting and dual-run costs push \(H^{*}\) out; a hard data-centre exit date caps \(H\) effectively, because refactor value arriving after the lease ends does not help meet it. Strangler-fig slicing has its own rate equation: if the monolith has \(K\) capabilities and each slice takes \(t\) weeks including data sync and shadow validation, total migration is \(K t\) only if slices are independent; coupling adds a coordination term that grows with the number of slices simultaneously in flight, which is why parallelism beyond two or three slices often slows the programme. Dual-run cost is the integral of running both sides, so every month of slice slippage costs the full dual-run rate, not a fraction.</p>
+<h3 id="second-example-a-hospital-group-s-application-portfolio">Second example: a hospital group's application portfolio</h3>
+<p>Hypothetical: a hospital group must exit its data centre in \(24\) months and assesses three systems. The rostering application: refactor extra effort \(\Delta E =\) USD 380k, run saving \(\Delta r =\) USD 40k/yr, velocity value \(v =\) USD 25k/yr, so \(H^{*} = 380/65 \approx 5.8\) years — rehost it. The patient-portal: \(\Delta E =\) USD 520k, \(\Delta r =\) USD 90k/yr from elasticity, \(v =\) USD 160k/yr from release velocity on a differentiating product, \(H^{*} \approx 2.1\) years — refactor, but slice it strangler-style so the exit deadline is not hostage. The billing engine: licence terms make cloud cores cost USD 210k/yr more unless replatformed onto a managed database, flipping \(\Delta r\) negative for pure rehost; replatform effort USD 140k with saving USD 120k/yr gives \(H^{*} \approx 1.2\) years. Sensitivity: if velocity value for the portal is really USD 60k/yr because releases are gated by clinical approval anyway, \(H^{*}\) stretches to \(3.5\) years and replatform-then-refactor-later wins; if dual-run for the portal slips six months at USD 28k/month, that is USD 168k added to \(\Delta E\), moving \(H^{*}\) to about \(2.8\) years. Velocity value is the softest number in the room and the one that flips decisions, so evidence it from release history.</p>
+<h3 id="migration-traps-with-teeth">Migration traps with teeth</h3>
+<p>Change data capture lag during cutover weekends turns a planned four-hour window into an open-ended one. Shadow-traffic comparison that checks status codes but not monetary totals misses rounding and tax-rule divergences. Rehosted systems keep on-premises assumptions: static IPs, licence dongles, batch jobs expecting local file shares. Wave plans that move applications without their integration partners create temporary interfaces that become permanent. Retire candidates turn out to feed one quarterly regulatory report. Refactor slices that share a database with the monolith indefinitely are a distributed monolith, not progress.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If \(H^{*}\) exceeds the facility-exit horizon, then rehost or replatform now and schedule refactor as a separate, later decision.</li>
+<li>If velocity value \(v\) is asserted without release-frequency evidence, then halve it and re-run the comparison before approving refactor.</li>
+<li>If dual-run has no funded end date, then do not start the wave; open-ended dual-run is the most expensive pattern.</li>
+<li>If a strangler slice shares write access to legacy tables after cutover, then it is not cut over; enforce single-writer per capability.</li>
+<li>If licence cost on cloud shapes is unverified, then block the wave plan until the vendor confirms terms in writing.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/prescriptive-guidance/latest/strategy-migration/migration-strategies.html">AWS migration strategies prescriptive guidance</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/migrate/migrate-services-overview">Microsoft Azure Migrate overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>7 Rs: retire, retain, rehost, relocate, replatform, repurchase, refactor.</li>
@@ -596,7 +635,7 @@ refactor if (annual_saving + velocity_value) x horizon &gt; refactor_cost - reho
 <li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
 </ul></article><nav class='pager'><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>&larr; Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a><a class='next' href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#payback-horizon-decides-the-r-application-by-application'>Payback horizon decides the R, application by application</a><a class='toc-3' href='#second-example-a-hospital-group-s-application-portfolio'>Second example: a hospital group's application portfolio</a><a class='toc-3' href='#migration-traps-with-teeth'>Migration traps with teeth</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>RAG deployment per cloud: ingestion, vector/search, grounding services · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,10 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h2 id="definition">Definition</h2>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>RAG deployment per cloud: ingestion, vector/search, grounding services</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,742 words · ~9 min read</div><article><h2 id="definition">Definition</h2>
 <p>RAG deployment per cloud is the production architecture for retrieval-augmented generation: ingestion pipelines that chunk and embed documents, a vector or hybrid search index, retrieval with access control, and grounded generation with citations. Managed options include Bedrock Knowledge Bases on AWS, Agent Search (formerly Vertex AI Search) and RAG Engine on GCP, and Foundry IQ (Azure AI Search) grounding on Azure; the alternative is assembling your own pipeline with a vector database such as OpenSearch, pgvector, or a dedicated store. The deployment questions are where documents live, how fresh the index is, how permissions are enforced at retrieval time, and how deletions propagate.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">ingestion, vector/search, grounding</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">services</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -544,7 +561,7 @@
            |                services                |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A RAG demo indexes a folder of PDFs; a RAG product indexes a living corpus with permissions, versions, and deletions. The hard parts are rarely the embedding model. They are the document that was updated but whose old chunks still answer questions, the restricted document retrieved for the wrong employee, and the connector that silently stopped syncing three weeks ago. Deployment design is mostly data engineering with a model at the end.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -581,6 +598,29 @@ recall_at_k      = relevant chunks in top k / total relevant chunks</code></pre>
 <p><strong>Q: How fresh is the index and how do you know?</strong> A: Change-feed ingestion with a lag SLO, monitored per connector, plus canary documents proving insert, update, and delete propagation.</p>
 <p><strong>Q: How do you upgrade the embedding model?</strong> A: Dual-index, backfill embeddings, compare recall and citation accuracy on the eval set, then cut over with rollback retained.</p>
 <p><strong>Q: Why hybrid search?</strong> A: Vector search misses exact identifiers and rare terms; BM25 catches them. Fusion plus reranking beats either alone on enterprise corpora.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="index-memory-is-a-graph-problem-not-just-vectors">Index memory is a graph problem, not just vectors</h3>
+<p>Approximate nearest-neighbour indexes store more than embeddings. For \(N\) chunks with dimension \(d\), scalar-quantised vectors of \(q\) bytes per dimension, and an HNSW graph with mean degree \(M\), memory is roughly</p>
+<div class="math-display">\[Mem \approx N\,(d\,q + M \times 4 + m_{meta})\]</div>
+<p>where \(4\) bytes store each neighbour identifier and \(m_{meta}\) covers ACL groups, timestamps, and document pointers. With \(N=40\) million chunks, \(d=1024\), int8 quantisation \(q=1\), \(M=32\), and \(120\) bytes of metadata, each chunk costs about \(1{,}272\) bytes, totalling roughly \(51\) GB before replication. Keeping float32 vectors instead raises the vector term to \(4{,}096\) bytes and total memory beyond \(170\) GB. Quantisation therefore decides whether the index fits on two large nodes or needs a sharded cluster, at some recall cost that must be measured, not assumed. ACL metadata is not optional overhead: filtering inside the query requires those fields resident or efficiently reachable, and stripping them to save memory reintroduces post-filter leakage.</p>
+<h3 id="a-second-corpus-equipment-maintenance-manuals">A second corpus: equipment maintenance manuals</h3>
+<p>Consider \(1.2\) million maintenance PDFs averaging \(35\) pages, chunked into about \(90\) chunks each, giving \(108\) million chunks. Embedding at a hypothetical USD \(0.02\) per million tokens, with \(650\) tokens per chunk, the corpus holds about \(70\) billion tokens and initial embedding costs near USD \(1{,}400\), surprisingly small beside index hosting. Ingestion throughput binds harder: parsing and OCR at \(8\) pages per second per worker means \(42\) million pages need about \(1{,}460\) worker-hours, so \(100\) workers finish in roughly \(15\) hours if source storage keeps up. Sensitivity: if chunk size halves to improve precision, chunk count doubles to \(216\) million, index memory roughly doubles, and query-time candidate scoring grows, while embedding token volume rises only by overlap, perhaps \(15\%\). If instead the embedding dimension doubles from \(1024\) to \(2048\) for a small recall gain, memory again doubles with no change in chunk count. Both sensitivities point the same way: evaluate chunking and dimension changes on memory-adjusted recall, such as recall@10 per GB of index, rather than recall alone.</p>
+<h3 id="where-retrieval-quietly-rots">Where retrieval quietly rots</h3>
+<p>Near-duplicate chunks from revised manuals crowd the top results, so deduplication by document version and section heading matters as much as embedding quality. Hybrid fusion weights tuned on English queries may fail on part numbers, error codes, and units, which behave like exact-match tokens. Rerankers trained on web text can demote tables whose meaning lives in row and column headers; include table chunks in the eval set explicitly. Permission changes are a freshness problem too: a document whose ACL tightens must disappear from retrieval immediately, even if its content is unchanged, so ACL updates need their own high-priority path. Finally, citation markers can point to chunks the model did not actually use; verify citations by checking lexical or entailment overlap between claim and cited chunk.</p>
+<h3 id="operating-thresholds">Operating thresholds</h3>
+<ul>
+<li>If recall@10 falls by more than \(2\) points after quantisation, then keep higher-precision vectors for the affected corpus segment or add reranking depth.</li>
+<li>If index memory per million chunks exceeds your node budget by \(25\%\), then reduce dimension or chunk count before sharding blindly.</li>
+<li>If ACL-tightening changes take longer than \(15\) minutes to affect retrieval, then treat that as a security defect, not a freshness miss.</li>
+<li>If duplicate or superseded chunks exceed \(10\%\) of top-\(10\) results in evals, then fix versioning and deduplication before tuning embeddings.</li>
+<li>If ingestion lag p95 exceeds the freshness SLO twice in a week, then scale parsing workers separately from embedding capacity.</li>
+</ul>
+<p>Query-time filtering also interacts with candidate generation: a highly selective ACL filter applied after approximate search can return almost nothing, so indexes need filter-aware traversal or oversampling factors tuned per tenant size, measured on the smallest permission groups rather than the average user.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://learn.microsoft.com/en-us/azure/search/vector-search-overview">Azure AI Search vector search overview</a></li>
+<li><a href="https://docs.aws.amazon.com/opensearch-service/latest/developerguide/knn.html">Amazon OpenSearch Service k-NN search</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>RAG production = ingestion, ACL-filtered retrieval, freshness, deletion, evals.</li>
@@ -603,7 +643,7 @@ recall_at_k      = relevant chunks in top k / total relevant chunks</code></pre>
 <li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0468-mcp-a2a-gateway-placement-and-identity-policy-enforcement-in-cloud.html'>&larr; MCP/A2A gateway placement and identity/policy enforcement in cloud</a><a class='next' href='0470-eval-observability-and-guardrails-wiring-per-cloud-ai-platform.html'>Eval, observability and guardrails wiring per cloud AI platform &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#index-memory-is-a-graph-problem-not-just-vectors'>Index memory is a graph problem, not just vectors</a><a class='toc-3' href='#a-second-corpus-equipment-maintenance-manuals'>A second corpus: equipment maintenance manuals</a><a class='toc-3' href='#where-retrieval-quietly-rots'>Where retrieval quietly rots</a><a class='toc-3' href='#operating-thresholds'>Operating thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

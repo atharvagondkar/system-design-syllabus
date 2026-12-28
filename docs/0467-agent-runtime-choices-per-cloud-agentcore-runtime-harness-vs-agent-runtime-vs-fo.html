@@ -4,6 +4,9 @@
 <title>Agent runtime choices per cloud: AgentCore Runtime/Harness vs Agent Runtime vs Foundry Agents vs own containers · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,10 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h2 id="definition">Definition</h2>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Agent runtime choices per cloud: AgentCore Runtime/Harness vs Agent Runtime vs Foundry Agents vs own containers</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,722 words · ~9 min read</div><article><h2 id="definition">Definition</h2>
 <p>An agent runtime is the managed or self-built environment that executes an agent loop: calling the model, invoking tools, holding session state and memory, enforcing timeouts and budgets, and emitting traces. Per cloud, the managed options include Amazon Bedrock AgentCore Runtime (with its Harness for assembling agents from configuration), Google's Agent Runtime within Gemini Enterprise Agent Platform (formerly Vertex AI Agent Engine), and Microsoft Foundry Agent Service. The alternative is running your own agent containers on Kubernetes or serverless compute, owning the loop, state store, and scaling yourself.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">AgentCore Runtime/Harness vs Agent</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Runtime vs Foundry Agents vs own</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -544,7 +561,7 @@
            |    Runtime vs Foundry Agents vs own    |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>The agent loop itself is a few hundred lines of code; the runtime around it is the product. Sessions that survive restarts, tool credentials scoped per user, sandboxed code execution, long-running tasks that outlive a request, and traces that explain a 40-step run are where teams spend their quarters. Managed runtimes sell exactly that surrounding machinery. The price is opinionation: their session model, tool protocol, and deployment shape become your architecture, and leaving means rebuilding the machinery you rented.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -579,6 +596,28 @@ budget_guard        = max_steps, max_tokens, max_wall_clock per run</code></pre>
 <p><strong>Q: How do you stop runaway agents?</strong> A: Per-run caps on steps, tokens, wall clock, and tool calls, enforced by the runtime, plus a kill switch and alerting on cost per task.</p>
 <p><strong>Q: Whose credentials do tools use?</strong> A: Delegated per-user credentials where possible, scoped and short-lived, mediated by a gateway; never one omnipotent service account.</p>
 <p><strong>Q: What must be exportable?</strong> A: Session history, memory, prompts, tool definitions, and traces, in open formats, tested by actually exporting.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="checkpoint-economics-decide-the-runtime">Checkpoint economics decide the runtime</h3>
+<p>A managed runtime is partly a checkpointing service. Each resumable step serialises conversation, tool results, and pending approvals; restoring replays or reloads that state. If a run takes \(n\) steps, average state size is \(s\) MB, and checkpointing happens every step, write volume per run is approximately</p>
+<div class="math-display">\[V_{ckpt}=n\,s,\qquad T_{resume}\approx \frac{s}{B_{store}}+t_{cold}\]</div>
+<p>with \(B_{store}\) the state-store bandwidth and \(t_{cold}\) container or session cold-start time. For \(n=40\) steps and \(s=2.5\) MB, one run writes \(100\) MB; at \(20{,}000\) runs daily that is \(2\) TB of writes, trivial in storage price but not in tail latency if each synchronous checkpoint adds \(80\) ms, contributing \(3.2\) seconds per run. Checkpointing every fifth step cuts that to \(0.64\) seconds while risking at most four steps of repeated model calls after a crash. The optimum balances repeated-token cost against checkpoint latency: repeat cost grows with step token count, whereas checkpoint cost grows with state size, so long-context agents should checkpoint less often than tool-heavy agents with small state. Own containers let you choose this dial; managed runtimes often fix it, which is a genuine architectural difference rather than a feature-list detail.</p>
+<h3 id="a-second-workload-repository-code-review">A second workload: repository code review</h3>
+<p>Consider a code-review agent handling \(900\) pull requests per day, mean duration \(11\) minutes including model and tool waits, peaking at \(3\times\) the daily average rate. Mean arrival rate is \(900/86{,}400\approx0.0104\) per second, so Little's law gives about \(6.9\) concurrent sessions on average and roughly \(21\) at peak. That looks small until each session holds a repository snapshot of \(1.8\) GB and a sandbox: peak working set approaches \(38\) GB plus per-session CPU for tests, so sandbox density, not session count, sizes the fleet. Sensitivity: if review depth doubles mean duration to \(22\) minutes while arrivals stay constant, peak concurrency rises to about \(42\) sessions and snapshot storage to \(76\) GB, yet model-token spend per review may rise only \(40\%\) because much of the extra time is test execution. A runtime priced mainly per session-second then becomes expensive for waiting on compilers, whereas own containers on spot nodes with snapshot caching on local NVMe win. Conversely, halving duration through incremental diffs makes the managed option attractive again because operational overhead dominates the small compute bill.</p>
+<h3 id="failure-shapes-worth-rehearsing">Failure shapes worth rehearsing</h3>
+<p>Approval pauses that outlive credential lifetimes are a classic break: a human approves after six hours, but the delegated token expired after one, so resume must re-authenticate rather than replay stale authority. Streaming interfaces can mask a dead run, delivering heartbeats while no step progresses; require progress timestamps per step, not connection liveness. Sandbox snapshots leak secrets if environment variables or cloned credentials persist into reused images. Version skew matters too: a session created under prompt version \(12\) resumed after deployment of version \(13\) needs pinned configuration, otherwise its behaviour changes mid-task and traces become incomparable. Managed runtimes also impose maximum session durations and payload sizes that only appear with real repositories, large attachments, or verbose tool outputs.</p>
+<h3 id="selection-rules">Selection rules</h3>
+<ul>
+<li>If mean run duration exceeds \(5\) minutes or human pauses exceed \(15\) minutes, then require durable sessions with pinned configuration before considering a runtime.</li>
+<li>If sandbox working set per session exceeds \(2\) GB, then benchmark snapshot restore and local-disk caching; reject runtimes that re-download state on every resume.</li>
+<li>If checkpoint latency adds more than \(5\%\) to p95 run duration, then reduce checkpoint frequency or move state to your own store.</li>
+<li>If runs are under \(60\) seconds with no approvals, then plain containers are the default and managed session machinery must justify itself.</li>
+<li>If session export cannot be demonstrated in a staging tenant, then treat the runtime as a lock-in decision needing explicit sign-off.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html">Amazon Bedrock AgentCore overview</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference">Microsoft Foundry capability reference</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Runtime = loop + sessions + tools + sandbox + traces + budgets.</li>
@@ -601,7 +640,7 @@ budget_guard        = max_steps, max_tokens, max_wall_clock per run</code></pre>
 <li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0466-managed-model-api-vs-self-hosted-vllm-on-gpu-node-pools-per-cloud.html'>&larr; Managed model API vs self-hosted vLLM on GPU node pools, per cloud</a><a class='next' href='0468-mcp-a2a-gateway-placement-and-identity-policy-enforcement-in-cloud.html'>MCP/A2A gateway placement and identity/policy enforcement in cloud &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#checkpoint-economics-decide-the-runtime'>Checkpoint economics decide the runtime</a><a class='toc-3' href='#a-second-workload-repository-code-review'>A second workload: repository code review</a><a class='toc-3' href='#failure-shapes-worth-rehearsing'>Failure shapes worth rehearsing</a><a class='toc-3' href='#selection-rules'>Selection rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

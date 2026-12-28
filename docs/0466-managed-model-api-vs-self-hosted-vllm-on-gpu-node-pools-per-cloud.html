@@ -4,6 +4,9 @@
 <title>Managed model API vs self-hosted vLLM on GPU node pools, per cloud · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,10 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h2 id="definition">Definition</h2>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Managed model API vs self-hosted vLLM on GPU node pools, per cloud</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,809 words · ~9 min read</div><article><h2 id="definition">Definition</h2>
 <p>Managed model APIs, such as Bedrock, Gemini Enterprise Agent Platform (formerly Vertex AI)/Gemini, and Foundry model endpoints, sell inference by the token with provider-operated capacity. Self-hosted vLLM runs open-weight models on GPU node pools you operate, on EKS, GKE, or AKS, or on plain GPU VMs, exposing an OpenAI-compatible endpoint with continuous batching and PagedAttention KV-cache management. The choice is a build-versus-buy decision about capacity risk: the API converts inference into a variable cost with quota limits; self-hosting converts it into a fixed fleet whose utilisation, reliability, and upgrade cadence you own.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Managed model API vs self-hosted vLLM</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">on GPU node pools, per cloud</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -544,7 +561,7 @@
            |      on GPU node pools, per cloud      |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Token pricing looks expensive until you price an idle GPU. A managed API charges only when requests arrive, scales to zero, and absorbs spikes up to quota. A self-hosted fleet charges for every GPU-hour whether busy or not, so its unit cost is excellent at high steady utilisation and terrible at low or spiky utilisation. The crossover is an arithmetic question about your traffic shape, model size, and latency target, plus a staffing question about who patches CUDA drivers at 3 a.m.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -581,6 +598,28 @@ breakeven_utilisation = managed_price_per_token / self_hosted_cost_at_100pct</co
 <p><strong>Q: What autoscaling signal for inference?</strong> A: Queue depth, waiting requests, and KV-cache utilisation; CPU is nearly useless, and scale-out must account for weight-loading time.</p>
 <p><strong>Q: How do you handle GPU scarcity?</strong> A: Capacity reservations for the baseline, multi-AZ and multi-instance-type flexibility, spot for batch overflow, and managed API as spillover.</p>
 <p><strong>Q: Hybrid pattern?</strong> A: Self-host the steady baseline, burst to managed API for peaks, behind one gateway with identical request shape and evals on both paths.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="why-context-length-not-parameter-count-sets-concurrency">Why context length, not parameter count, sets concurrency</h3>
+<p>Weights are a fixed tax; the KV cache is the variable that decides how many requests share a GPU. For a decoder with \(L\) layers, \(H_{kv}\) key-value heads, head dimension \(d_h\), and \(b\) bytes per stored element, each token occupies</p>
+<div class="math-display">\[m_{token}=2\,L\,H_{kv}\,d_h\,b\]</div>
+<p>where the factor \(2\) covers keys and values. Take a hypothetical 70B-class model with \(L=80\), \(H_{kv}=8\), \(d_h=128\), stored in FP8 so \(b=1\): then \(m_{token}=163{,}840\) bytes, about \(0.164\) MB. A four-GPU tensor-parallel node with \(320\) GB aggregate memory, \(140\) GB of FP16 weights, and \(30\) GB reserved for activations and fragmentation leaves roughly \(150\) GB for cache, hence about \(915{,}000\) cached tokens. At a mean live context of \(6{,}000\) tokens that supports near \(152\) concurrent sequences; at \(24{,}000\) tokens only \(38\). Throughput claims quoted without context length therefore hide a fourfold capacity swing. Prefix caching changes the numerator only for the shared prefix: if \(4{,}000\) of \(6{,}000\) tokens are a common instruction block stored once, effective private context falls to \(2{,}000\) tokens and concurrency roughly triples, provided eviction does not discard the prefix between bursts.</p>
+<h3 id="a-second-sizing-overnight-contract-extraction">A second sizing: overnight contract extraction</h3>
+<p>Suppose a legal-technology team extracts clauses from \(60{,}000\) contracts nightly inside an eight-hour window, each producing \(700\) output tokens. Required mean output rate is \(60{,}000 \times 700 / 28{,}800 \approx 1{,}458\) tokens per second. One measured node sustains \(2{,}100\) output tokens per second at the required accuracy and a p95 inter-token latency of \(60\) ms, so a single node offers \(44\%\) headroom and a second node is bought purely for failure tolerance, not throughput. At a hypothetical USD \(11\) per node-hour, two nodes for eight hours cost USD \(176\) per night, or USD \(0.0029\) per contract before storage and orchestration. Sensitivity: if mean output doubles to \(1{,}400\) tokens because clauses need verbatim quotations, required rate becomes \(2{,}917\) tokens per second, one node no longer suffices even without redundancy, and the fleet jumps to three nodes for the same resilience, raising nightly compute to USD \(264\). If instead input context doubles while output stays fixed, decode rate barely moves but prefill time and cache occupancy rise, so the binding constraint shifts from tokens per second to time-to-first-token and preemption rate. That distinction tells you whether to buy more GPUs or shorten prompts.</p>
+<h3 id="where-the-arithmetic-breaks">Where the arithmetic breaks</h3>
+<p>Long-tail prompts poison batching: a few \(100\)k-token requests can occupy cache that would serve dozens of short ones, so route by predicted context class rather than mixing everything in one pool. Quantisation that halves weight memory may still lose money if accuracy drops force a larger model or human review on \(5\%\) more documents. Spot capacity is attractive for the nightly job yet dangerous when a reclaim at hour seven leaves no time to restart a partially processed shard; checkpoint per contract, never per batch. Managed quotas fail differently: a tokens-per-minute ceiling is usually enforced over rolling windows, so a burst at the top of the minute can throttle even when hourly volume looks modest. Finally, tensor parallelism across nodes adds network latency to every layer; a model that fits on one node usually beats a nominally faster sharded layout for interactive traffic.</p>
+<h3 id="thresholds-to-apply">Thresholds to apply</h3>
+<ul>
+<li>If sustained utilisation at the latency target stays below \(30\%\) for four consecutive weeks, then move that workload to a managed endpoint and release the reservation.</li>
+<li>If p95 context exceeds \(16\)k tokens and cache preemptions exceed \(1\%\) of requests, then split long-context traffic onto its own pool before adding GPUs.</li>
+<li>If one node failure would miss a contractual deadline, then provision \(N+1\) nodes regardless of average utilisation.</li>
+<li>If prefix-cache hit rate is under \(20\%\), then stop crediting prefix caching in capacity plans and remeasure.</li>
+<li>If managed quota headroom at peak is under \(2\times\), then buy provisioned throughput or keep a self-hosted spillover path warm.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/prov-thru-use.html">Amazon Bedrock Provisioned Throughput</a></li>
+<li><a href="https://docs.vllm.ai/en/latest/">vLLM documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Cost per 1M tokens = GPU $/hour divided by tokens per GPU-hour at real utilisation.</li>
@@ -603,7 +642,7 @@ breakeven_utilisation = managed_price_per_token / self_hosted_cost_at_100pct</co
 <li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0465-ai-platforms-compared-amazon-bedrock-agentcore-vs-gemini-enterprise-agent-platfo.html'>&larr; AI platforms compared: Amazon Bedrock + AgentCore vs Gemini Enterprise Agent Platform vs Microsoft Foundry</a><a class='next' href='0467-agent-runtime-choices-per-cloud-agentcore-runtime-harness-vs-agent-runtime-vs-fo.html'>Agent runtime choices per cloud: AgentCore Runtime/Harness vs Agent Runtime vs Foundry Agents vs own containers &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#why-context-length-not-parameter-count-sets-concurrency'>Why context length, not parameter count, sets concurrency</a><a class='toc-3' href='#a-second-sizing-overnight-contract-extraction'>A second sizing: overnight contract extraction</a><a class='toc-3' href='#where-the-arithmetic-breaks'>Where the arithmetic breaks</a><a class='toc-3' href='#thresholds-to-apply'>Thresholds to apply</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

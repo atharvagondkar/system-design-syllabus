@@ -4,6 +4,9 @@
 <title>Eval, observability and guardrails wiring per cloud AI platform · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,10 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h2 id="definition">Definition</h2>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Eval, observability and guardrails wiring per cloud AI platform</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 438 words · ~2 min read</div><article><h2 id="definition">Definition</h2>
 <p>Eval, observability, and guardrails wiring is the production feedback system around an AI feature: traces that record each model, tool, and retrieval step; evaluations that score quality offline and online; and guardrails that filter inputs and outputs for safety, PII, and policy. Per cloud, the managed pieces include Bedrock Guardrails and model evaluation, Gemini Enterprise Agent Platform evaluation and Model Armor on GCP, and Foundry evaluations/guardrails (Content Safety) on Azure; the portable layer is OpenTelemetry instrumentation with GenAI semantic conventions exporting to your own backend.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Eval, observability and guardrails</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">wiring per cloud AI platform</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -544,7 +561,7 @@
            |      wiring per cloud AI platform      |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A traditional service fails loudly with 500s; an AI feature fails fluently with a confident wrong answer and a 200 status. Wiring exists to make quality observable: every response traceable to its prompt version, model version, retrieved chunks, and tool calls, and every change gated by measured quality rather than demo impressions. Guardrails are the runtime half, evals are the learning half, and traces are the evidence connecting them.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -581,6 +598,29 @@ quality_slo = e.g. groundedness &gt;= 0.92, refusal precision &gt;= 0.98, p95 la
 <p><strong>Q: How do you calibrate an LLM judge?</strong> A: Compare against human-labelled sets, measure agreement per category, check position/verbosity bias, and re-calibrate on model or rubric change.</p>
 <p><strong>Q: Guardrail false positives: why care?</strong> A: Over-refusal is a quality failure users feel immediately; log every decision with category and score so thresholds are tunable with data.</p>
 <p><strong>Q: Managed guardrails or gateway filters?</strong> A: Managed for endpoint integration and maintained categories; gateway filters when policy must be identical across clouds or models.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="sample-size-decides-whether-drift-alerts-mean-anything">Sample size decides whether drift alerts mean anything</h3>
+<p>Online judge scoring is a statistical estimate, and its noise floor is set by sample count. For a quality proportion \(p\) estimated from \(n\) scored traces, the standard error is</p>
+<div class="math-display">\[SE=\sqrt{\frac{p(1-p)}{n}},\qquad n \approx \frac{z^2\,p(1-p)}{e^2}\]</div>
+<p>for margin of error \(e\) at roughly \(95\%\) confidence with \(z\approx2\). If groundedness sits near \(p=0.92\) and you want to detect a \(2\)-point drop, set \(e=0.01\) so the interval is narrower than the effect: \(n\approx4\times0.0736/0.0001\approx2{,}944\) scored traces per comparison window. Scoring only \(300\) traces daily gives \(SE\approx1.6\) points, meaning a real \(2\)-point regression hides inside noise and alerts fire on random wobble. This derivation should set sampling rates: choose the smallest drop worth acting on, compute \(n\), then divide by traffic to get the sampling fraction, rather than picking a round \(1\%\) because it sounds prudent. Stratify by intent, language, and customer tier, because aggregate stability can conceal a collapsing slice that is small in volume but large in harm.</p>
+<h3 id="a-second-system-clinical-note-drafting">A second system: clinical note drafting</h3>
+<p>Suppose a hospital drafts \(18{,}000\) clinical notes daily and judges score sampled traces for unsupported statements, currently \(p=0.96\) clean. Detecting a fall to \(0.94\) within one day needs, by the same formula with \(e=0.01\), about \(1{,}536\) scored notes, roughly \(8.5\%\) sampling. At a hypothetical judge cost of USD \(0.012\) per note, that is about USD \(18\) daily, negligible beside clinician time, so cost is not the constraint; judge validity is. Sensitivity: if traffic were only \(900\) notes daily, the same detection power requires scoring every note and still pooling two days, so the alerting promise must change from daily to weekly or the detectable drop must widen to \(4\) points. If the clean rate improves to \(0.99\), absolute drops of \(1\) point represent a doubling of the defect rate, and monitoring should switch to defect counts with Poisson limits rather than percentages. Guardrail thresholds interact similarly: a PII filter with \(99\%\) recall on \(18{,}000\) notes containing identifiers in \(30\%\) of cases still passes about \(54\) identifiers daily, which may be unacceptable even though the percentage sounds strong.</p>
+<h3 id="failure-modes-in-the-wiring-itself">Failure modes in the wiring itself</h3>
+<p>Judge prompts drift when rubric wording is edited casually; version rubrics like code and rerun calibration after every change. Trace sampling biased toward short conversations understates long-context failures, so sample by token-length bucket as well as outcome. Guardrails placed only on final output miss tool-call arguments, where an injected instruction can exfiltrate data before any answer is generated. Redaction pipelines can destroy eval value if they strip the very entities needed to judge correctness, forcing a tiered design with restricted raw traces and redacted general ones. Alert fatigue is a measurement failure: thresholds tuned without the sample-size maths produce noise that teaches on-call engineers to ignore genuine regressions.</p>
+<h3 id="wiring-rules-with-numbers">Wiring rules with numbers</h3>
+<ul>
+<li>If scored traces per window fall below the \(n\) needed for your target detectable drop, then widen the window or raise sampling before trusting alerts.</li>
+<li>If a slice exceeds \(5\%\) of traffic or carries regulated harm, then give it its own quality SLO and sample floor.</li>
+<li>If judge agreement with human labels drops below \(85\%\) on a calibration set, then freeze judge-based gating until recalibrated.</li>
+<li>If guardrail false positives block more than \(2\%\) of legitimate tasks, then retune thresholds with the same urgency as a recall miss.</li>
+<li>If trace storage grows faster than \(20\%\) month over month without traffic growth, then audit attribute cardinality and payload capture.</li>
+</ul>
+<p>Retention completes the design: raw traces, judge scores, and human labels have different sensitivity and shelf lives, so store them under separate policies with joins by trace identifier, allowing prompt content to expire while aggregate quality history survives for trend analysis and audit.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails.html">Amazon Bedrock Guardrails</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/ai-services/content-safety/overview">Azure AI Content Safety overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Traces with version attribution are the evidence layer; OTel GenAI conventions.</li>
@@ -603,7 +643,7 @@ quality_slo = e.g. groundedness &gt;= 0.92, refusal precision &gt;= 0.98, p95 la
 <li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0469-rag-deployment-per-cloud-ingestion-vector-search-grounding-services.html'>&larr; RAG deployment per cloud: ingestion, vector/search, grounding services</a><a class='next' href='0471-ai-cost-architecture-per-cloud-token-gpu-gateway-and-egress-economics.html'>AI cost architecture per cloud: token, GPU, gateway and egress economics &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sample-size-decides-whether-drift-alerts-mean-anything'>Sample size decides whether drift alerts mean anything</a><a class='toc-3' href='#a-second-system-clinical-note-drafting'>A second system: clinical note drafting</a><a class='toc-3' href='#failure-modes-in-the-wiring-itself'>Failure modes in the wiring itself</a><a class='toc-3' href='#wiring-rules-with-numbers'>Wiring rules with numbers</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Security review readiness: questionnaires, pen tests, compliance evidence · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,10 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h2 id="definition">Definition</h2>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Security review readiness: questionnaires, pen tests, compliance evidence</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,713 words · ~9 min read</div><article><h2 id="definition">Definition</h2>
 <p>Security review readiness is the prepared state in which a vendor can answer enterprise security questionnaires, provide compliance evidence, and withstand penetration testing without improvising. The evidence set typically includes SOC 2 Type II or ISO 27001 reports, penetration test summaries, architecture and data-flow diagrams, subprocessor lists, encryption and key-management details, access-control and SDLC policies, incident-response plans, and data retention/deletion procedures. Readiness is an engineering property: controls that exist, are monitored, and produce evidence as a by-product.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">questionnaires, pen tests, compliance</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">evidence</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -544,7 +561,7 @@
            |                evidence                |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Enterprise security review is a trust shortcut: the customer cannot audit your code, so they audit your evidence. Deals stall not because controls are absent but because answers are inconsistent, evidence is stale, or nobody owns the questionnaire. A team that treats readiness as a maintained system, one source of truth for answers, evidence collected continuously, findings tracked to closure, passes reviews in days. A team that treats each questionnaire as a writing exercise passes in quarters, if at all.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -580,6 +597,29 @@ readiness_rule    = no answer without evidence; no evidence older than its revie
 <p><strong>Q: How do you handle a questionnaire item you cannot meet?</strong> A: Answer honestly with compensating controls and a dated roadmap; never claim a control that does not exist.</p>
 <p><strong>Q: Pen test cadence and closure?</strong> A: At least annual third-party, plus after major changes; severity-based remediation SLAs and retest evidence.</p>
 <p><strong>Q: Why do AI vendors get extra scrutiny?</strong> A: Prompt/data retention, model subprocessors, training-use terms, and output risks; evidence must cover the model supply chain explicitly.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="evidence-ageing-is-quantifiable-risk">Evidence ageing is quantifiable risk</h3>
+<p>Reviewers discount stale evidence, and the discount can be modelled. Assign each control artifact an age \(a\) days and a review period \(r\) days; define freshness \(f=\max(0,1-a/r)\) and weight controls by criticality \(w_i\). A readiness score</p>
+<div class="math-display">\[R=\frac{\sum_i w_i f_i}{\sum_i w_i}\]</div>
+<p>near \(1\) means evidence is current across the board. A vendor with a pen test \(300\) days old against an annual period has \(f\approx0.18\) for that artifact; if pen testing carries \(20\%\) of total weight and everything else is fresh, \(R\) drops to about \(0.84\), signalling exactly where renewal effort belongs. Finding risk compounds similarly: exposure grows with days open, so a high-severity finding open \(90\) days should outrank a newer critical in a compensating-control-protected component when remediation capacity is scarce. Tracking \(R\) monthly turns readiness from a pre-deal scramble into a managed metric, and the trend line predicts review friction better than any single certificate.</p>
+<h3 id="a-second-review-healthcare-ai-vendor">A second review: healthcare AI vendor</h3>
+<p>Consider a vendor selling clinical documentation software to hospital groups. Each review averages \(420\) questions; the answer bank covers \(68\%\) verbatim, \(22\%\) need tailoring, and \(10\%\) need engineering input. At \(25\) minutes per tailored answer and \(3\) hours per engineering answer, one review consumes about \(92\times0.42+42\times3\approx165\) staff-hours, roughly four engineer-weeks, before follow-up rounds. Sensitivity: raising verbatim coverage to \(85\%\) by mapping answers to common healthcare frameworks cuts effort to about \(70\) hours, saving nearly \(100\) hours per review; across \(14\) reviews yearly that is about \(1{,}330\) hours, close to one full-time role. If instead a major architecture change invalidates \(30\%\) of the bank, the next two reviews absorb the rewrite cost and cycle time doubles until the bank is refreshed. Pen-test scope is the other lever: testing only the SaaS surface while hospitals deploy a customer-cloud variant leaves the riskiest deployment unexamined, and reviewers who notice will restart the clock.</p>
+<h3 id="where-readiness-programmes-fail">Where readiness programmes fail</h3>
+<p>Compliance platforms generate green dashboards while scope quietly excludes the new AI feature, its model subprocessor, and its data flows. Policies copied from templates promise controls, such as quarterly access reviews, that nobody performs, converting a questionnaire answer into misrepresentation. Evidence collected for auditors may contain customer names, network diagrams, or vulnerability detail that needs redaction tiers for different audiences. Incident-response plans that have never been exercised fail their first real test during a customer review tabletop. Sales teams promising bespoke controls, such as customer-held keys or regional pinning, without engineering confirmation create contractual debt that surfaces at renewal.</p>
+<h3 id="readiness-thresholds">Readiness thresholds</h3>
+<ul>
+<li>If readiness score \(R\) falls below \(0.9\), then assign owners and dates to the stalest weighted artifacts before the next enterprise review.</li>
+<li>If any critical finding stays open beyond \(14\) days or high beyond \(45\) days, then escalate to leadership with compensating controls documented.</li>
+<li>If answer-bank verbatim coverage is under \(70\%\) for your dominant framework, then invest in mapping before hiring questionnaire writers.</li>
+<li>If a new subprocessor or model provider is added, then update the public list and data-flow diagrams within \(5\) business days.</li>
+<li>If certification scope excludes a deployment model you sell, then state that plainly and commission scoped testing rather than implying coverage.</li>
+</ul>
+<p>AI-specific evidence deserves its own annex: model cards or provider attestations, training-data exclusion terms, prompt and output retention settings, evaluation results for harmful outputs, and the process for notifying customers when a model version changes materially. Reviewers increasingly ask these questions separately from infrastructure controls, and a prepared annex prevents each deal from inventing answers under deadline pressure. Keep the annex versioned alongside the answer bank so product changes trigger evidence updates automatically.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/kms/latest/developerguide/overview.html">AWS Key Management Service overview</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/key-vault/general/overview">Azure Key Vault overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Readiness = controls + fresh evidence + consistent answers + owners.</li>
@@ -602,7 +642,7 @@ readiness_rule    = no answer without evidence; no evidence older than its revie
 <li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0473-restricted-egress-and-private-data-access-design-for-customer-environments.html'>&larr; Restricted-egress and private-data-access design for customer environments</a><a class='next' href='0475-handover-and-operability-runbooks-slos-upgrades-customer-owned-operations.html'>Handover and operability: runbooks, SLOs, upgrades, customer-owned operations &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#evidence-ageing-is-quantifiable-risk'>Evidence ageing is quantifiable risk</a><a class='toc-3' href='#a-second-review-healthcare-ai-vendor'>A second review: healthcare AI vendor</a><a class='toc-3' href='#where-readiness-programmes-fail'>Where readiness programmes fail</a><a class='toc-3' href='#readiness-thresholds'>Readiness thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
