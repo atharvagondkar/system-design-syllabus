@@ -4,6 +4,9 @@
 <title>Agent infrastructure: tool execution, sandboxing, state · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="agent-infrastructure-tool-execution-sandboxing-state">Agent infrastructure: tool execution, sandboxing, state</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 15 · AI/ML system design &rsaquo; <span>Agent infrastructure: tool execution, sandboxing, state</span></nav><div class='page-meta'>15 · AI/ML system design · 1,581 words · ~8 min read</div><article><h1 id="agent-infrastructure-tool-execution-sandboxing-state">Agent infrastructure: tool execution, sandboxing, state</h1>
 <blockquote>15.2 RAG, agents &amp; ML platforms · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Agent infrastructure is the runtime that lets an LLM pursue multi-step tasks: an orchestration loop (plan, call tools, observe, repeat), tool execution with schemas and permissions, sandboxes for code/file actions, durable state (conversation, task progress, memory), and human-in-the-loop checkpoints for consequential actions. The model proposes; the infrastructure disposes — validating, authorising, executing, logging, and bounding every action.</p>
 <h2 id="intuition">Intuition</h2>
 <p>An agent is a probabilistic program with side effects. Infrastructure's job is to wrap that probabilistic core in deterministic guardrails: typed tool contracts, least-privilege credentials, resource budgets, and audit trails, so autonomy scales without blast radius scaling with it. Design as if the model will eventually request every dangerous action its tools permit — because at scale, it will.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Agent loop] --&gt; [Tool calls] --&gt; [Sandbox: microVM, quotas, allowlist]
+<figure class="diagram"><svg viewBox="0 0 860 162" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">[Agent loop]</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">[Tool calls]</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="35" text-anchor="middle">[Sandbox: microVM, quotas,</text>
+<text class="dg-text" x="726" y="52" text-anchor="middle">allowlist]</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">state/checkpoints | results as data</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Agent loop] --&gt; [Tool calls] --&gt; [Sandbox: microVM, quotas, allowlist]
       ^  state/checkpoints                 | results as data
-      +------------------------------------+</code></pre>
+      +------------------------------------+</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Loop architecture: context assembly (system prompt, history, retrieved state) → model call with tool definitions → tool-call validation (schema, authorisation, policy) → execution (API calls, code sandbox, browser) → result truncation/summarisation into context → repeat until done, budget exhausted, or human checkpoint. State management separates <strong>working memory</strong> (context window), <strong>task state</strong> (durable checkpoint: steps done, artefacts, pending approvals — survives crashes via workflow engine), and <strong>long-term memory</strong> (vector/structured store with retrieval). Budgets bound the loop:</p>
 <pre><code>cost per task = sum over steps (model tokens + tool costs); cap steps, tokens, wall time
@@ -577,6 +595,22 @@ approval gate: action risk score &gt;= threshold -&gt; human approve/deny/edit</
 <p><strong>Q: Evaluating agent quality?</strong> A: Task success on representative suites, cost/success, intervention rate, trace-based failure taxonomy; regression on every model/prompt/tool change.</p>
 <h2 id="operational-notes">Operational notes</h2>
 <p>Agent releases need the same rigour as model releases: versioned prompts, tool schemas, and policies; benchmark task suites run before deployment; canary cohorts with intervention-rate monitoring. Tool changes are breaking-change candidates — a renamed parameter can collapse task success — so contract tests should exercise every tool through the agent loop, not only unit-test the tool itself. Rollback must cover prompt, tools, and policy as one bundle.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="concurrency-is-bought-with-sandbox-memory">Concurrency is bought with sandbox memory</h3>
+<p>Agent capacity is rarely bounded by model tokens alone. Each active task alternates between waiting for the model, waiting for tools, and executing code. Little's law, \(L=\lambda W\), converts task arrival rate \(\lambda\) and mean task duration \(W\) into concurrent tasks \(L\). Sandbox fleet size follows from the fraction of duration spent executing, \(f\), plus headroom for bursts:</p>
+<div class="math-display">\[C=\frac{\lambda W f}{u},\qquad \text{RAM}\approx C \times m_{\text{sandbox}}\]</div>
+<p>where \(u\) is target utilisation and \(m_{\text{sandbox}}\) resident memory per sandbox. Context growth creates a second quadratic pressure: if step \(i\) appends \(t\) tokens of tool output and the full history is resent, cumulative input tokens over \(n\) steps scale as \(O(n^2 t)\) unless summarisation or artefact references truncate history. Thus a \(40\)-step task can cost far more than twice a \(20\)-step task even when each observation looks small. Checkpoint size matters too: serialising full state after every step costs \(nS\) bytes of writes for state size \(S\), so delta checkpoints or copy-on-write snapshots become necessary once \(S\) reaches tens of megabytes.</p>
+<h3 id="research-agent-fleet-varying-step-count">Research agent fleet, varying step count</h3>
+<p>Suppose a hypothetical research agent receives \(20\) tasks/minute, each lasting \(6\) minutes on average. Concurrency is \(L=(20/60)\times360=120\) active tasks. Code execution occupies \(f=0.25\) of elapsed time, and sandboxes run at \(u=0.7\) target utilisation, so \(C=120\times0.25/0.7\approx43\) sandbox slots. At \(1.5\) GB resident each, that is about \(64\) GB of sandbox RAM, before page cache. Now vary behaviour rather than traffic: if weaker tool design raises mean steps from \(18\) to \(30\) and duration from \(6\) to \(10\) minutes, concurrency becomes \(200\), sandbox slots rise to \(71\), and RAM to roughly \(107\) GB. Token cost worsens faster. With \(1{,}200\) new tokens per step resent in history, cumulative history tokens approximate \(t n(n-1)/2\): about \(184\)k at \(n=18\) versus \(522\)k at \(n=30\), a \(2.8\times\) increase for a \(1.67\times\) step increase. Summarising observations to \(300\) tokens cuts the latter figure to about \(130\)k.</p>
+<h3 id="failures-that-escape-a-tidy-loop-diagram">Failures that escape a tidy loop diagram</h3>
+<p>A sandbox with network egress can be turned into a credential oracle if it can reach cloud metadata endpoints, even when direct internet access is blocked. Tool retries are hazardous when the first attempt succeeded but its response was lost; without idempotency keys, a payment or email repeats. Human approval introduces stale-state risk: by the time a reviewer approves, prices, inventory, or permissions may have changed, so approval should bind to a hash of the exact action and its preconditions. Parallel tool calls can race on shared state, for example two edits to one document based on the same version. Long tasks also suffer context poisoning, where an early false observation is summarised into memory and thereafter treated as established fact. Finally, sandbox snapshots retained for reproducibility may contain secrets typed by users, making retention a security decision.</p>
+<h3 id="rules-for-autonomy-isolation-and-budgets">Rules for autonomy, isolation, and budgets</h3>
+<p>If a tool can move money, delete data, or contact outsiders, then require either human approval or a pre-authorised policy envelope with amount and recipient limits. If code is model-written, then run it without ambient credentials, with egress denied by default, and with CPU, memory, process, and wall-clock quotas. If cumulative history tokens exceed \(60\%\) of the context window, then summarise observations and store raw artefacts externally before continuing. If the same tool is called three times with semantically identical arguments and no state change, then stop and escalate rather than spending the remaining step budget. If approval wait exceeds the validity window of the underlying quote or reservation, then re-fetch state and request approval again. If sandbox startup p95 exceeds \(10\%\) of median task duration, then use warm pools, but only with verified clean-state reset between tenants.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://firecracker-microvm.github.io/">Firecracker microVMs</a></li>
+<li><a href="https://gvisor.dev/docs/">gVisor documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Model proposes, infrastructure authorises/executes/logs; policy lives outside the model.</li>
@@ -587,7 +621,7 @@ approval gate: action risk score &gt;= threshold -&gt; human approve/deny/edit</
 <li>Risk-tier actions; human approval for irreversible/high-impact steps.</li>
 </ul></article><nav class='pager'><a href='0301-embedding-pipeline-design-and-re-embedding-migrations.html'>&larr; Embedding pipeline design and re-embedding migrations</a><a class='next' href='0303-llm-eval-and-observability-in-production.html'>LLM eval and observability in production &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#concurrency-is-bought-with-sandbox-memory'>Concurrency is bought with sandbox memory</a><a class='toc-3' href='#research-agent-fleet-varying-step-count'>Research agent fleet, varying step count</a><a class='toc-3' href='#failures-that-escape-a-tidy-loop-diagram'>Failures that escape a tidy loop diagram</a><a class='toc-3' href='#rules-for-autonomy-isolation-and-budgets'>Rules for autonomy, isolation, and budgets</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

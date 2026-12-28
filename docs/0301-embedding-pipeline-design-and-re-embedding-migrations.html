@@ -4,6 +4,9 @@
 <title>Embedding pipeline design and re-embedding migrations · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="embedding-pipeline-design-and-re-embedding-migrations">Embedding pipeline design and re-embedding migrations</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 15 · AI/ML system design &rsaquo; <span>Embedding pipeline design and re-embedding migrations</span></nav><div class='page-meta'>15 · AI/ML system design · 1,602 words · ~8 min read</div><article><h1 id="embedding-pipeline-design-and-re-embedding-migrations">Embedding pipeline design and re-embedding migrations</h1>
 <blockquote>15.2 RAG, agents &amp; ML platforms · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>An embedding pipeline converts documents and queries into vectors with a chosen embedding model, keeping indexes fresh as content changes, and migrates the corpus when the model changes. Re-embedding migration is the hard part: vectors from different models (or versions/dimensions) live in incomparable spaces, so the entire corpus must be re-embedded and re-indexed without downtime, mixed-space queries, or losing updates that arrive mid-migration.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Embeddings are a derived view of your corpus, like a search index: rebuildable in principle, expensive at scale, and invalidated wholesale by model upgrades. Treat embedding model version as part of the data schema. The pipeline's job is continuous freshness for new content plus safe, verifiable, reversible wholesale rebuilds when the model improves.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Corpus] --&gt; [Embedding model vN] --&gt; [Index vN]  (version = schema)
-   migrate: dual-write / backfill to vN+1, cut over, never mix vectors</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Corpus]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Embedding model vN]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Index vN] (version = schema)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">migrate: dual-write / backfill to vN+1, cut over, never mix vectors</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Corpus] --&gt; [Embedding model vN] --&gt; [Index vN]  (version = schema)
+   migrate: dual-write / backfill to vN+1, cut over, never mix vectors</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Pipeline shape: source changes (CDC/webhooks/batch diff) → chunking (versioned) → embedding workers (GPU batch inference or API calls, rate-limited, retrying) → index writer with metadata (doc version, chunk hash, embedding model version). Content hashing skips unchanged chunks: re-embedding only deltas cuts cost enormously on edit-heavy corpora. Batch embedding throughput maths:</p>
 <pre><code>migration time = total_chunks / (workers x chunks_per_sec_per_worker)
@@ -577,6 +594,23 @@ dual-index: build v2 index alongside v1; dual-write updates to both;
 <p><strong>Q: Cost estimate for re-embedding 100M chunks?</strong> A: Tokens total × API price vs GPU-hours at measured chunks/s; usually self-hosted batch wins by orders of magnitude.</p>
 <h2 id="operational-notes">Operational notes</h2>
 <p>Pipeline observability should track embedding lag per source, chunks embedded per minute, hash-skip rate, index write errors, and freshness of the oldest unprocessed change. Those signals distinguish a healthy quiet corpus from a silently stalled connector. Cost reporting per source also matters: one noisy source re-embedding its entire corpus hourly can dominate spend, and hash-skip effectiveness is the metric that exposes it.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="why-catch-up-not-inference-sets-migration-duration">Why catch-up, not inference, sets migration duration</h3>
+<p>Let \(N\) be snapshot chunks, \(R\) sustained embedding-plus-indexing throughput, and \(\lambda\) live chunk changes per second arriving during the build. If changes are replayed only after the snapshot finishes, backlog grows as \(\lambda N/R\), and replay itself creates more backlog. Total time is therefore a geometric series rather than a simple quotient:</p>
+<div class="math-display">\[T=\frac{N}{R}+\frac{\lambda N}{R^2}+\frac{\lambda^2 N}{R^3}+\cdots=\frac{N}{R-\lambda},\qquad \lambda&lt;R\]</div>
+<p>The denominator is the lesson. At \(\lambda/R=0.1\), migration takes \(11\%\) longer than the naive estimate; at \(0.5\) it doubles; at \(0.9\) it takes ten times longer, and at \(\lambda\ge R\) it never converges. Dual-writing live changes from the start removes the series, but only if dual-write capacity is provisioned separately and ordering by document version prevents an older replay overwriting a newer edit. Index memory follows \(M=N d b(1+o)\), where \(d\) is dimension, \(b\) bytes per component, and \(o\) graph overhead. For HNSW, neighbour lists often add \(32\)--\(128\) bytes per vector before metadata, so halving \(d\) rarely halves resident memory.</p>
+<h3 id="a-legal-archive-with-sensitivity-to-churn">A legal archive, with sensitivity to churn</h3>
+<p>Consider a hypothetical legal archive of \(12\) million chunks migrating from \(768\) to \(384\) dimensions, distinct from a general support corpus because deletions carry compliance deadlines. Measured end-to-end throughput is \(R=4{,}000\) chunks/s, including tokenisation, GPU inference, HNSW insertion, and object-store reads. Snapshot time alone is \(12{,}000{,}000/4{,}000=3{,}000\) s, or \(50\) minutes. Live churn is \(\lambda=300\) chunks/s, so replay-after-snapshot gives \(T=12{,}000{,}000/3{,}700\approx54\) minutes, a modest penalty. Sensitivity is nonlinear: if a litigation hold release raises churn to \(2{,}000\) chunks/s, \(T\) becomes \(100\) minutes; at \(3{,}600\) chunks/s it becomes \(8.3\) hours. Memory at fp16 falls from \(12\mathrm{M}\times768\times2=18.4\) GB of raw vectors to \(9.2\) GB, but with \(96\) bytes/vector of graph and metadata overhead, totals move only from \(19.6\) GB to \(10.4\) GB. If recall@20 drops from \(0.91\) to \(0.895\) under truncation, the saving buys roughly one fewer index node, not a new architecture.</p>
+<h3 id="where-migrations-quietly-corrupt-results">Where migrations quietly corrupt results</h3>
+<p>Tombstones are the sharpest edge: a document deleted after snapshot but before cutover must not reappear, so deletion events need sequence numbers and must be applied after any older snapshot record. Permission changes behave similarly; re-embedding text while copying stale ACL metadata can widen access even though vectors are correct. Chunk-boundary changes invalidate hash-skip logic because identical source text yields different chunk hashes, causing an unexpected full rebuild. Partial shard cutover is another failure: if some shards serve model \(v_{2}\) while query embedding still emits \(v_{1}\), recall collapses on only part of traffic and aggregate dashboards may look merely noisy. Finally, quantised indexes built during migration need their own validation, since product-quantiser codebooks trained on a biased early slice can distort rare legal terminology.</p>
+<h3 id="thresholds-for-choosing-the-migration-shape">Thresholds for choosing the migration shape</h3>
+<p>If \(\lambda/R&lt;0.2\) and the corpus rebuilds within one maintenance window, then snapshot plus ordered replay is acceptable. If \(\lambda/R\ge0.2\), then dual-write from the first minute and reserve at least \(2\lambda\) replay capacity. If deletion or ACL propagation has a deadline under one hour, then tombstones and metadata must stream independently of vector backfill, with reconciliation counts per tenant. If projected memory saving is under \(25\%\) after graph overhead, then do not accept any recall loss above \(0.5\) percentage points for dimension reduction alone. If shadow recall@k on labelled queries is not at least equal within its confidence interval, then keep the old index authoritative regardless of build completion. Cut over only when shard-level version assertions pass for \(100\%\) of replicas.</p>
+<p>Reconciliation deserves its own budget line: comparing chunk counts, tenant totals, and sampled hashes between indexes catches silent drops that recall sampling may miss. A mismatch rate above \(0.01\%\) should pause cutover, because at twelve million chunks that already represents roughly \(1{,}200\) missing or duplicated passages requiring investigation before users encounter gaps.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://platform.openai.com/docs/guides/embeddings">OpenAI embeddings guide</a></li>
+<li><a href="https://github.com/pgvector/pgvector">pgvector project</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Embedding model version is schema; vectors from different models never mix.</li>
@@ -587,7 +621,7 @@ dual-index: build v2 index alongside v1; dual-write updates to both;
 <li>Bundle chunking changes with model migrations to migrate once.</li>
 </ul></article><nav class='pager'><a href='0300-vector-search-serving-ann-index-scaling-and-sharding.html'>&larr; Vector search serving: ANN index scaling and sharding</a><a class='next' href='0302-agent-infrastructure-tool-execution-sandboxing-state.html'>Agent infrastructure: tool execution, sandboxing, state &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#why-catch-up-not-inference-sets-migration-duration'>Why catch-up, not inference, sets migration duration</a><a class='toc-3' href='#a-legal-archive-with-sensitivity-to-churn'>A legal archive, with sensitivity to churn</a><a class='toc-3' href='#where-migrations-quietly-corrupt-results'>Where migrations quietly corrupt results</a><a class='toc-3' href='#thresholds-for-choosing-the-migration-shape'>Thresholds for choosing the migration shape</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

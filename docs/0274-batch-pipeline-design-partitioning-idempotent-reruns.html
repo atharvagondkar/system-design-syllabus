@@ -4,6 +4,9 @@
 <title>Batch pipeline design: partitioning, idempotent reruns · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,32 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="batch-pipeline-design-partitioning-idempotent-reruns">Batch pipeline design: partitioning, idempotent reruns</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 14 · Data engineering for systems &rsaquo; <span>Batch pipeline design: partitioning, idempotent reruns</span></nav><div class='page-meta'>14 · Data engineering for systems · 1,714 words · ~9 min read</div><article><h1 id="batch-pipeline-design-partitioning-idempotent-reruns">Batch pipeline design: partitioning, idempotent reruns</h1>
 <blockquote>14.1 Pipelines &amp; quality · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A batch pipeline processes a bounded chunk of data on a schedule — hourly, daily — transforming inputs into output tables or files. Sound batch design rests on two pillars: partitioning, which divides data into independently processable and replaceable slices (usually by date), and idempotency, which guarantees that rerunning the same partition produces the same output with no duplicates or side effects. Together they make backfills, retries, and late-data restatement routine instead of terrifying.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Treat each partition as a pure function: output(partition) = f(input(partition), code_version). If that holds, failure recovery is "run it again", backfill is "run it for old dates", and correctness checking is "compare partition checksums". Every batch horror story — duplicated revenue, half-written tables, un-rerunnable jobs — traces to violating that purity with appends, wall-clock dependencies, or shared mutable state.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Source] --&gt; [Partition by date] --&gt; [Transform] --&gt; [Atomic overwrite]
-   rerun same partition = same output (idempotent, no appends)</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">[Source]</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">[Partition by date]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">[Transform]</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">[Atomic overwrite]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">rerun same partition = same output (idempotent, no appends)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Source] --&gt; [Partition by date] --&gt; [Transform] --&gt; [Atomic overwrite]
+   rerun same partition = same output (idempotent, no appends)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Partition by the natural query and arrival dimension, almost always event/ingest date, sometimes plus a coarse key (country, tenant tier). Partition size targets: files of roughly 128 MB–1 GB for columnar formats; too many small files destroy query performance through metadata and open-file overhead (the small-files problem), too few huge partitions make reruns expensive and parallelism poor. Write pattern for idempotency is <strong>partition overwrite / atomic swap</strong>: write to a staging location, validate, then atomically replace the target partition (table-format commit in Iceberg/Delta, or rename swap in object storage). Readers see old or new, never half.</p>
 <pre><code>partitions_touched(backfill) = days x partitions_per_day
@@ -575,6 +595,18 @@ exactly-once output = deterministic transform + atomic partition commit
 <p><strong>Q: Partition granularity trade-off?</strong> A: Finer partitions prune better and rerun cheaper but multiply files and metadata; target 128 MB–1 GB files and partition only on columns queries actually filter.</p>
 <p><strong>Q: How do you validate a backfill?</strong> A: Row counts, control-total reconciliation, checksum/sample comparisons vs previous version, and downstream dashboard spot checks before declaring done.</p>
 <p><strong>Q: Daily batch vs streaming for this dataset?</strong> A: Freshness SLA decides; if stakeholders act on hourly data, micro-batch/stream; daily batch is cheaper and simpler to make correct.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Partition granularity trades metadata against parallelism and rerun cost. If a day's output is \(B\) bytes split into \(P\) partitions, each partition averages \(B/P\) bytes, and file count per partition should keep files near a target size \(F\), so files per partition \(\approx B/(PF)\). Total runtime is governed not by the average partition but by the slowest: with skew factor \(s\) defined as max partition bytes over mean, makespan is at least \(sB/(P \cdot w)\) for per-worker throughput \(w\), no matter how many workers idle waiting. This straggler bound is why salting a hot key or sub-partitioning a dominant tenant often beats adding compute, which cannot shorten the longest single slice.</p>
+<div class="math-display">\[\text{makespan} \geq \frac{s \cdot B}{P \cdot w}, \qquad \text{rerun cost} \approx \frac{\text{partition bytes}}{w}, \qquad P(\text{late beyond }k\text{ days}) = \prod \text{arrival CDF complement}\]</div>
+<p>Late-data policy has a probabilistic derivation. If each record's arrival delay has distribution \(F\), restating a trailing window of \(k\) days captures fraction \(F(k)\) of late records; extending the window costs a full partition rewrite per extra day per run, so the optimal \(k\) sits where the marginal records captured are worth less than the marginal compute and downstream churn. Beyond the window, corrections should be booked as explicit adjustments, because silently rewriting old partitions breaks consumers who already closed books on them. Idempotency makes all of this safe only if the transform is deterministic: any dependence on wall-clock time, unordered sampling, or floating-point reduction order across varying parallelism makes rerun output differ from the original, and reconciliation then flags phantom changes.</p>
+<p><strong>Second hypothetical example.</strong> Imagine, hypothetically, an inventory-snapshot pipeline producing 90 GB of columnar output daily, partitioned by date and warehouse region across 12 regions. Mean partition size is 7.5 GB, but the largest region holds 40% of volume, a 36 GB partition, so skew \(s\approx4.8\) against the mean and that one partition dominates the schedule. Sub-partitioning the large region by product category into six slices brings its largest piece near 8 GB and cuts makespan roughly fourfold without new hardware. Sensitivity check: if daily volume doubles to 180 GB, file counts double at fixed target size and rerun cost per partition doubles, but the skew ratio is unchanged, so the straggler fix still matters more than raw capacity. If partitioning moves from daily to hourly to meet a freshness SLA, partitions multiply by 24 and average size falls to about 310 MB per region-hour — still healthy — but the smallest regions drop to a few megabytes per file, reintroducing the small-files problem at the tail.</p>
+<p>Edge cases beyond the familiar list include daylight-saving transitions creating 23- and 25-hour local days that duplicate or swallow an hourly partition unless partitioning uses UTC and business dates are derived explicitly. Source snapshots taken partition-by-partition are not mutually consistent, so a join across partitions can double-count an entity that moved between extracts. Backfills spanning a schema change need the transform to handle both schema versions, or the historical rerun silently misreads old columns. Long-running reader queries pin old table snapshots, so partition overwrite does not immediately free storage and can surprise cost reports. Compaction racing a backfill can resurrect overwritten files if both commit against the same table version without conflict detection. Finally, exactly-once output does not extend to external side effects: a rerun that re-sends notification emails or re-charges a card has duplicated the world even though the table is perfect.</p>
+<p>Decision rules: if skew \(s\) exceeds roughly 3, then sub-partition or salt the hot key before adding workers, because makespan is bounded by the largest slice. If rerunning a partition costs more than the freshness SLA allows, then partition finer or make the transform incremental, because recovery time is part of correctness. If late arrivals beyond the restatement window are material, then publish adjustments as first-class records rather than rewriting history, because consumers need a stable past. If a transform cannot be made deterministic, then record its inputs and seeds as part of the partition metadata, because an unreproducible output cannot be reconciled or trusted.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://iceberg.apache.org/docs/latest/partitioning/">Apache Iceberg documentation: Partitioning</a></li>
+<li><a href="https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dag-run.html">Apache Airflow documentation: DAG Runs</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Partition = pure function slice; rerun and backfill are the same operation.</li>
@@ -585,7 +617,7 @@ exactly-once output = deterministic transform + atomic partition commit
 <li>Deterministic code only: no wall-clock or unseeded randomness in transforms.</li>
 </ul></article><nav class='pager'><a href='0273-etl-vs-elt-and-pipeline-architecture.html'>&larr; ETL vs ELT and pipeline architecture</a><a class='next' href='0275-streaming-ingestion-design-clickstream-events.html'>Streaming ingestion design (clickstream/events) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

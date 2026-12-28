@@ -4,6 +4,9 @@
 <title>Vector search serving: ANN index scaling and sharding · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="vector-search-serving-ann-index-scaling-and-sharding">Vector search serving: ANN index scaling and sharding</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 15 · AI/ML system design &rsaquo; <span>Vector search serving: ANN index scaling and sharding</span></nav><div class='page-meta'>15 · AI/ML system design · 1,656 words · ~8 min read</div><article><h1 id="vector-search-serving-ann-index-scaling-and-sharding">Vector search serving: ANN index scaling and sharding</h1>
 <blockquote>15.2 RAG, agents &amp; ML platforms · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Vector search serving answers nearest-neighbour queries over embedding vectors at scale using approximate nearest neighbour (ANN) indexes — HNSW graphs, IVF partitions, product quantisation — trading a small recall loss for orders-of-magnitude speed over exact scan. Serving design covers index memory footprint, sharding/replication layout, filtered search, update/delete handling, and the recall-latency-cost frontier that every RAG and recommendation system negotiates.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Exact nearest neighbours over 100M vectors means reading all of them per query — gigabytes of memory traffic for one answer. ANN indexes organise space so a query visits a tiny, promising fraction. The intuition is a library with a good catalogue versus reading every book: approximation is the price of interactivity, and recall@k is how you keep the price honest.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Vectors] --&gt; [ANN index shards: HNSW/IVF+PQ] --&gt; [Top-K per shard]
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Vectors]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[ANN index shards: HNSW/IVF+PQ]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Top-K per shard]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Merge + rerank]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Vectors] --&gt; [ANN index shards: HNSW/IVF+PQ] --&gt; [Top-K per shard]
                                                       |
                                                       v
-                                              [Merge + rerank]</code></pre>
+                                              [Merge + rerank]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>HNSW</strong>: multi-layer navigable small-world graph; search greedily descends layers, exploring ef candidates. Memory-heavy (vectors + graph edges), excellent recall/latency, awkward updates/deletes. <strong>IVF</strong>: cluster vectors into nlist cells; query probes nprobe nearest cells; pairs with <strong>PQ</strong> compression (vectors encoded as codebook indices, 8–64x smaller) at recall cost. <strong>DiskANN</strong>-style graph on SSD for billion-scale beyond RAM. Sizing maths:</p>
 <pre><code>raw vectors: N x dims x bytes; 100M x 1024 x 2B (FP16) = 205 GB
@@ -578,6 +595,18 @@ sharding: partition by tenant/hash/time; query fans out, merges top-k</code></pr
 <p><strong>Q: How do you measure recall in production?</strong> A: Sampled queries run exact search offline as ground truth; track recall@k, latency, filter selectivity together.</p>
 <h2 id="operational-notes">Operational notes</h2>
 <p>Benchmarking discipline separates credible designs from vendor numbers: build ground truth with exact search on representative queries including filters, then sweep index parameters to trace the recall-latency curve on your data distribution. Re-run after embedding model changes, corpus growth milestones, and filter-pattern shifts. Publish the operating point — recall, latency, memory per million vectors — as a service-level objective that product teams can plan around.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>ANN serving cost is set by memory traffic per query, and each index family trades that traffic differently. Exact search reads \(N \cdot d\) values per query; HNSW instead visits a graph neighbourhood whose size grows with the search parameter \(ef\) and layer structure, roughly logarithmic in \(N\) for navigable graphs, so per-query traffic is governed by \(ef\) and degree \(M\) rather than corpus size — until recall targets force \(ef\) up. IVF scans \(nprobe/nlist\) of the corpus, so traffic is a chosen fraction of exact scan, and PQ compresses each vector to \(m\) bytes so scanned traffic falls by the compression ratio while distance computation becomes table lookups. Filtered search breaks all three derivations: if a filter passes fraction \(\sigma\) of vectors and search is post-filtered, effective candidates shrink by \(\sigma\), so over-fetch must scale as \(1/\sigma\) to hold recall:</p>
+<div class="math-display">\[T_{\mathrm{IVF}} \propto \frac{nprobe}{nlist} \cdot N \cdot m, \qquad k_{\mathrm{fetch}} \approx \frac{k}{\sigma}\]</div>
+<p>At \(\sigma = 0.001\) (one tenant in a thousand), post-filtering needs a thousandfold over-fetch, which is why partitioning by tenant or filter-aware traversal stops being an optimisation and becomes the design. Sharding adds a tail-latency derivation: query latency is the maximum over shards, so with \(S\) shards each at p99 latency \(t\), the probability at least one shard exceeds \(t\) is \(1 - 0.99^{S}\); at 32 shards that is about 27%, meaning shard p99 becomes roughly query p73, and per-shard latency targets must tighten as fan-out grows.</p>
+<p>Second quantified example (hypothetical): a recommendation corpus of 250M vectors, 512 dimensions, recall@20 target 0.96, 5,000 queries/s. Raw FP16 vectors are 256 GB. HNSW with \(M=24\) adds graph overhead of roughly 250M \(\times\) 200 bytes, about 50 GB, totalling near 306 GB before metadata and replicas — sharded over 12 nodes at about 26 GB each, replicated twice for QPS and availability, 24 nodes. IVF-PQ with \(m=64\) stores about 16 GB of codes, fitting one node, but hypothetical recall@20 is 0.88 without rerank; reranking top 400 candidates against FP16 vectors on SSD recovers 0.96 at added read latency. Sensitivity check: if dimension doubles to 1,024 after an embedding upgrade, raw size doubles to 512 GB and HNSW node count roughly doubles, while PQ code size can stay at 64 bytes with some recall loss — dimension choice is a fleet-size decision. If query rate doubles to 10,000/s, HNSW replicas double but shard count need not, whereas IVF scan cost per query makes CPU, not memory, the scaling term. If filter selectivity tightens tenfold, post-filter designs collapse first, before either index family's headline numbers move.</p>
+<p>Edge cases beyond the usual list: graph indexes degrade under heavy delete-and-reinsert churn because tombstoned nodes still route traversal, lengthening paths until rebuild. Embedding drift after a model update makes old and new vectors incomparable, so recall measured during migration is meaningless unless indexes are versioned. Skewed query distribution creates hot regions of the graph or hot IVF cells, so average latency hides a suffering minority of queries. Quantisation codebooks trained on yesterday's corpus misrepresent new content clusters, quietly lowering recall for exactly the newest documents. Finally, returning approximate results without deterministic tie-breaking makes pagination and A/B comparisons unstable, surfacing as flaky product behaviour rather than search error.</p>
+<p>Decision rules: if corpus fits RAM with replicas and latency SLO is tight, then choose HNSW because graph traversal minimises per-query traffic at high recall. If corpus is huge or dimension is large and recall target allows reranking, then choose IVF-PQ plus exact rerank because memory cost dominates. If filters are highly selective, then partition by the dominant filter or use filter-aware traversal, because over-fetch scaling defeats post-filtering. If fan-out exceeds about sixteen shards, then budget per-shard latency from the max-of-shards derivation and add hedged requests or partial-result timeouts, because tail latency is structural. If update and delete rates are high, then prefer segment-based IVF designs with scheduled compaction over a monolithic graph, because rebuild cost and tombstone decay govern operability.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/1603.09320">Efficient and Robust Approximate Nearest Neighbor Search Using Hierarchical Navigable Small World Graphs</a></li>
+<li><a href="https://arxiv.org/abs/1907.01145">DiskANN: Fast Accurate Billion-point Nearest Neighbor Search on a Single Node</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>ANN trades recall for speed; state recall@k target and tune ef/nprobe to it.</li>
@@ -588,7 +617,7 @@ sharding: partition by tenant/hash/time; query fans out, merges top-k</code></pr
 <li>Deletes tombstoned, compaction scheduled; whale tenants isolated.</li>
 </ul></article><nav class='pager'><a href='0299-rag-system-design-at-scale.html'>&larr; RAG system design at scale</a><a class='next' href='0301-embedding-pipeline-design-and-re-embedding-migrations.html'>Embedding pipeline design and re-embedding migrations &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

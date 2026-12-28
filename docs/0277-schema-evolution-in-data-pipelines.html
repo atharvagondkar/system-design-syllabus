@@ -4,6 +4,9 @@
 <title>Schema evolution in data pipelines · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,30 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="schema-evolution-in-data-pipelines">Schema evolution in data pipelines</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 14 · Data engineering for systems &rsaquo; <span>Schema evolution in data pipelines</span></nav><div class='page-meta'>14 · Data engineering for systems · 1,725 words · ~9 min read</div><article><h1 id="schema-evolution-in-data-pipelines">Schema evolution in data pipelines</h1>
 <blockquote>14.1 Pipelines &amp; quality · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Schema evolution is the controlled change of data structures over time — adding fields, widening types, renaming, deprecating — across producers, streams, tables, and consumers that deploy independently. In pipelines it spans event schemas (Avro/Protobuf/JSON Schema in a registry), table formats (Iceberg/Delta column evolution), and API payloads. The core problem: data outlives code, so old records must remain readable by new code and, during rollouts, new records by old code.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A schema is a contract with the past and future simultaneously. Additive, optional changes are safe because old readers ignore what they do not know and new readers default what is missing. Anything that removes, renames, or reinterprets a field breaks someone — usually a consumer you forgot existed, three teams away, reading last year's partitions. Evolution discipline is how you change without a flag day.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Producer v1/v2] --&gt; [Schema registry: compatibility check] --&gt; [Consumers]
-   safe: add optional + default; breaking: rename, retype, reuse field id</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 162" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">[Producer v1/v2]</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="35" text-anchor="middle">[Schema registry: compatibility</text>
+<text class="dg-text" x="430" y="52" text-anchor="middle">check]</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">[Consumers]</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">safe: add optional + default; breaking: rename, retype, reuse field id</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Producer v1/v2] --&gt; [Schema registry: compatibility check] --&gt; [Consumers]
+   safe: add optional + default; breaking: rename, retype, reuse field id</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Compatibility modes formalise safety. <strong>Backward compatible</strong>: new schema can read old data (add optional field with default, widen int→long). <strong>Forward compatible</strong>: old schema can read new data (remove optional field, narrow carefully). <strong>Full compatible</strong>: both. Registries (Confluent Schema Registry, AWS Glue) enforce a chosen mode at publish time, rejecting breaking changes in CI rather than production. Format mechanics differ: Avro resolves by field name with defaults; Protobuf by field number — never reuse a retired number, reserve it; JSON without a registry is schemaless and therefore governance-free, the worst of both worlds at scale. Table formats track column IDs so renames are metadata operations, not data rewrites.</p>
 <pre><code>safe: add optional field + default; widen numeric type; add enum value
@@ -577,6 +595,18 @@ expand-contract: add new -&gt; backfill/dual-write -&gt; switch reads -&gt; remo
 <p><strong>Q: Producer wants a breaking change urgently. Process?</strong> A: New topic/table version or dual-publish, consumer migration window with deadline, contract exception signed by owners — urgency does not repeal other teams' deploy schedules.</p>
 <p><strong>Q: JSON vs Avro/Protobuf for events?</strong> A: JSON is debuggable and bloated; binary formats give registry enforcement, compactness, and evolution rules. At scale, governance wins; keep JSON for low-volume, human-facing feeds.</p>
 <p><strong>Q: How long keep old schema versions readable?</strong> A: As long as data written under them is retained and queried — tie schema retention to data retention policy.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Compatibility is best treated as a relation between a writer schema \(W\) and a reader schema \(R\), not as a property of either alone. A change is safe for a particular rollout only if every writer-reader pair that can coexist resolves without losing information the reader depends on. If consumers deploy independently and each has a small probability \(p\) of mishandling a nominally compatible change — an unknown enum, a widened integer overflowing a 32-bit column, a default that collides with a real value — then with \(n\) consumers the chance at least one breaks is not \(p\) but the complement of all surviving. Migration cost has the same multiplicative shape: dual-publishing pays extra bytes on every record for the whole overlap window, while backfill pays a scan of retained history, so the overlap duration, not the schema edit itself, is usually the expensive decision.</p>
+<div class="math-display">\[P(\text{at least one consumer breaks}) = 1 - (1-p)^n, \qquad C_{\text{migrate}} \approx \lambda \, \Delta b \, T_{\text{overlap}} + \frac{V_{\text{history}}}{r_{\text{scan}}}\]</div>
+<p>Here \(\lambda\) is records per second, \(\Delta b\) the added bytes per record during dual-publish, \(T_{\text{overlap}}\) the migration window, and \(V_{\text{history}}/r_{\text{scan}}\) the backfill time at scan rate \(r_{\text{scan}}\). This is why transitive compatibility matters: checking version 9 only against version 8 permits a chain of individually legal steps that version 9 can no longer read from version 1 partitions still inside retention. Registries that check against all previous versions, or a defined range, close that hole at the price of rejecting some locally harmless changes.</p>
+<p><strong>Second example (hypothetical).</strong> A payments event stream carries 25 million records per day and must split a free-text <code>channel</code> field into <code>channel_code</code> plus <code>channel_detail</code>, adding a hypothetical 18 bytes per record while both forms are published. Over a 45-day overlap the extra raw volume is \(25 \times 10^6 \times 18 \times 45 \approx 20.3\) GB before compression — trivial. The real exposure is consumer count: with 60 downstream consumers and even a 2% per-consumer chance of mishandling the new enum-like codes, \(1 - 0.98^{60} \approx 70\%\) that at least one breaks or silently misclassifies. Sensitivity check: halving the overlap to about 22 days halves the trivial storage cost but roughly doubles the chance some slow consumer is still unmigrated at cutover; doubling consumers to 120 pushes breakage probability to about 91% at the same per-consumer risk, which argues for spending effort on consumer contract tests and unknown-value handling rather than on shortening the window. Conversely, if per-consumer risk is driven to 0.2% by generated clients with tolerant readers, 60 consumers give only about 11% aggregate risk, and a shorter overlap becomes defensible.</p>
+<p>Edge cases beyond the usual list: union-type branch reordering in Avro, where resolution follows branch matching and a reordered union can change which branch a default lands in; decimal logical types where widening precision but changing scale silently rescales money; nested records whose inner field gains a default while outer records written earlier lack the whole sub-record, so readers must default at two levels; distinguishing missing from explicit null in JSON, which many pipelines collapse and then cannot reconstruct; schema caches in long-lived consumers that keep resolving against a stale schema ID after the registry has moved on; and aliases that make a rename look safe in the table format while raw file readers bypassing the catalogue still see the old column name. Timestamps deserve special suspicion: changing a field from epoch milliseconds to epoch microseconds under the same name and type is a semantic break no registry can see.</p>
+<p>Decision rules follow from the maths. If data retention exceeds consumer deploy cadence, then enforce transitive compatibility, because old partitions will meet new readers. If \(n\) is large or consumers are externally owned, then choose full compatibility plus dual-publish, because aggregate breakage probability, not per-consumer risk, dominates. If a change alters meaning, units, or code mappings, then introduce a new field name even when types match, because registries validate structure, not semantics. If the field is an enum consumed by strict parsers, then ship tolerant-reader handling before the first new value is produced, because producer-first ordering converts a compatible change into an outage. If history volume makes backfill the dominant cost, then derive new fields at read time from retained old fields instead of rewriting, because a view is cheaper than a rewrite until query volume proves otherwise.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://avro.apache.org/docs/current/specification/">Apache Avro specification — schema resolution</a></li>
+<li><a href="https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html">Confluent Schema Registry — schema evolution and compatibility</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Additive + optional + default = safe; remove/rename/reinterpret = breaking.</li>
@@ -587,7 +617,7 @@ expand-contract: add new -&gt; backfill/dual-write -&gt; switch reads -&gt; remo
 <li>Inventory consumers before deprecating; history must stay readable.</li>
 </ul></article><nav class='pager'><a href='0276-data-quality-contracts-validation-anomaly-detection.html'>&larr; Data quality: contracts, validation, anomaly detection</a><a class='next' href='0278-late-arriving-and-out-of-order-data-handling.html'>Late-arriving and out-of-order data handling &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

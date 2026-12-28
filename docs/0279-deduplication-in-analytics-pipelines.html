@@ -4,6 +4,9 @@
 <title>Deduplication in analytics pipelines · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,28 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="deduplication-in-analytics-pipelines">Deduplication in analytics pipelines</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 14 · Data engineering for systems &rsaquo; <span>Deduplication in analytics pipelines</span></nav><div class='page-meta'>14 · Data engineering for systems · 1,685 words · ~8 min read</div><article><h1 id="deduplication-in-analytics-pipelines">Deduplication in analytics pipelines</h1>
 <blockquote>14.1 Pipelines &amp; quality · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Deduplication removes repeated copies of the same logical event or record so counts, sums, and joins reflect reality once. Duplicates arise from client retries, at-least-once delivery, replayed batches, and dual-publish migrations. Exact dedupe keys on a stable unique ID within a retention window; approximate dedupe uses probabilistic structures (Bloom filters, HyperLogLog for distinct counting) when exact state is too large. Dedupe is where at-least-once systems buy back exactly-once <em>results</em>.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Networks and retries guarantee duplicates; the only question is whether you remove them deliberately or let them inflate metrics. The intuition is accounting: every event needs an identity, and counting must be idempotent — seeing the same identity twice changes nothing. Where identity is missing, you are guessing, and guesses need error budgets.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[At-least-once events] --&gt; [Dedupe: exact set / Bloom / warehouse merge]
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[At-least-once events]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Dedupe: exact set / Bloom / warehouse merge]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Exactly-once results]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[At-least-once events] --&gt; [Dedupe: exact set / Bloom / warehouse merge]
                                   |
                                   v
-                        [Exactly-once results]</code></pre>
+                        [Exactly-once results]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>The foundation is a <strong>client-generated event ID</strong> (UUID) assigned at creation, preserved across retries. Dedupe then becomes set membership: keep IDs seen within a window W; drop repeats. State size drives design:</p>
 <pre><code>state_bytes ~= events_per_sec x window_seconds x bytes_per_id (16B UUID + overhead)
@@ -576,6 +590,18 @@ Bloom filter: m bits, k hashes, n items -&gt; false positive p ~= (1-e^(-kn/m))^
 <p><strong>Q: Dedupe window vs state cost at 1M EPS?</strong> A: Tier it — short exact window in stream, long exact window in warehouse partitions, Bloom pre-filter if memory-bound; show the state maths.</p>
 <p><strong>Q: Duplicates vs legitimate repeats (double-click)?</strong> A: Product semantics decide: same ID = duplicate; distinct IDs = two actions, possibly debounced by UX logic, not pipeline dedupe.</p>
 <p><strong>Q: How do you monitor dedupe health?</strong> A: Duplicate rate by source/version, dedupe state size, late-duplicate rate beyond window; alert on shifts.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Exact deduplication state is a memory-for-time trade: remembering every ID for a window \(W\) at rate \(\lambda\) costs \(\lambda W\) entries, and the only ways out are to shorten \(W\), shrink bytes per entry, or accept probabilistic error. A Bloom filter's false-positive rate comes from the probability that all \(k\) hashed bits for a fresh item were already set by \(n\) inserted items into \(m\) bits. Each insertion sets a given bit with probability about \(1/m\) per hash, so after \(kn\) hash writes a bit remains unset with probability roughly \(e^{-kn/m}\), and a false positive needs all \(k\) bits set. Minimising over \(k\) gives the classic optimum \(k = (m/n)\ln 2\), at which about half the bits are set and the error falls exponentially in bits per item.</p>
+<div class="math-display">\[p \approx \left(1 - e^{-kn/m}\right)^k, \qquad k^{*} = \frac{m}{n}\ln 2, \qquad p_{\min} \approx 0.6185^{\,m/n}\]</div>
+<p>The operational consequence is that error is bought by the bit: going from 8 to 16 bits per item squares the false-positive rate roughly, from about 2.1% to about 0.05%, while exact storage at 32 bytes per ID is 256 bits per item. But a Bloom filter cannot expire individual entries, so long windows need rotating filters — several generations, dropping the oldest — which makes the effective window a sawtooth between \((g-1)\) and \(g\) generation lengths. Counting Bloom filters restore deletion at several bits per counter, eroding the space advantage.</p>
+<p><strong>Second example (hypothetical).</strong> A payments webhook receiver sees 8,000 events per second and providers retry for up to 72 hours. Exact state over 72 hours is \(8{,}000 \times 259{,}200 \approx 2.07\) billion IDs; at 32 bytes each that is about 66 GB, feasible in a sharded store but not in one process. A Bloom tier at 12 bits per item needs about 3.1 GB with \(p \approx 0.6185^{12} \approx 0.3\%\) false positives — roughly 24 genuine webhooks per second wrongly discarded, unacceptable when each might be a payment confirmation. Sensitivity check: halving the window to 36 hours halves exact state to about 33 GB and, if measured retries beyond 36 hours are under 0.01%, loses almost nothing; doubling bits per item to 24 halves nothing but cuts false positives to about \(0.6185^{24} \approx 10^{-5}\), under one wrongful drop per ten seconds, at 6.2 GB. The sensitivity that matters is therefore which error you fear: state cost scales linearly with window, while Bloom error scales exponentially with bits, so for high-value events exact state with a measured window usually wins.</p>
+<p>Edge cases beyond window sizing: sequential or timestamp-derived IDs whose hash inputs correlate, weakening the independence assumption behind the Bloom maths unless a strong hash mixes them; the same ID legitimately reused across tenants or environments, so the dedupe key must include the namespace or one tenant's event suppresses another's; tombstone expiry races where a duplicate arrives exactly as its entry is evicted during checkpoint restore; payload-identical but genuinely distinct events, such as two identical sensor readings, which composite-key dedupe wrongly merges; Bloom saturation when actual inserts exceed design \(n\), after which error climbs steeply rather than gracefully; and deduplication applied before a filter that later changes, so reprocessing raw data under new logic cannot recover events the first pass discarded unless raw retention precedes dedupe.</p>
+<p>Decision rules: if a false positive destroys revenue or a legal record, then use exact dedupe and treat Bloom only as a pre-filter whose positives are confirmed against exact state, because exponential error reduction still leaves a nonzero loss rate. If duplicate lag has a measured sharp cutoff, then size \(W\) to that cutoff plus margin rather than to the provider's stated maximum, because state cost is linear in \(W\). If IDs are absent and composite collisions are plausible, then quantify collision rate on labelled data before deduping, because silent merging is indistinguishable from data loss. If the metric is distinct count rather than event count, then prefer HyperLogLog sketches over dedupe state, because cardinality needs kilobytes, not per-ID memory. If replays and backfills are routine, then keep dedupe downstream of raw retention, because dedupe logic itself will need to be rerun and corrected.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation — idempotent and transactional producers</a></li>
+<li><a href="https://redis.io/docs/latest/develop/data-types/probabilistic/bloom-filter/">Redis documentation — Bloom filter data type</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Stable client event ID, preserved across retries — the whole game.</li>
@@ -586,7 +612,7 @@ Bloom filter: m bits, k hashes, n items -&gt; false positive p ~= (1-e^(-kn/m))^
 <li>Exactly-once results = at-least-once delivery + idempotent processing.</li>
 </ul></article><nav class='pager'><a href='0278-late-arriving-and-out-of-order-data-handling.html'>&larr; Late-arriving and out-of-order data handling</a><a class='next' href='0280-feature-stores-online-offline-consistency.html'>Feature stores: online/offline consistency &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

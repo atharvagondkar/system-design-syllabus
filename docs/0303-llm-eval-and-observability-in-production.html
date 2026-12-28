@@ -4,6 +4,9 @@
 <title>LLM eval and observability in production · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="llm-eval-and-observability-in-production">LLM eval and observability in production</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 15 · AI/ML system design &rsaquo; <span>LLM eval and observability in production</span></nav><div class='page-meta'>15 · AI/ML system design · 1,593 words · ~8 min read</div><article><h1 id="llm-eval-and-observability-in-production">LLM eval and observability in production</h1>
 <blockquote>15.2 RAG, agents &amp; ML platforms · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>LLM observability captures what production models actually did — prompts, retrieved context, tool calls, outputs, latency, cost — as traces; evaluation judges whether outputs were good, offline against curated datasets and online against live traffic signals. Together they replace the missing unit tests of probabilistic systems: you cannot assert exact outputs, so you measure distributions of quality and detect regressions before users report them.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Shipping an LLM feature without evals is deploying without tests, and without traces is debugging without logs. The intuition: every prompt/model/retrieval change is a code change to a system whose behaviour is empirical, so it needs regression suites, canary analysis, and production sampling as standard engineering practice — scaled to the risk of the surface.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Production traffic] --&gt; [Traces: prompt, tokens, latency, cost]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Production traffic]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Traces: prompt, tokens, latency, cost]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">sampled judge evals + user feedback</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[Quality dashboards + regression alerts]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Production traffic] --&gt; [Traces: prompt, tokens, latency, cost]
         |  sampled judge evals + user feedback
         v
-[Quality dashboards + regression alerts]</code></pre>
+[Quality dashboards + regression alerts]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Trace capture: per request, record model/version, prompt template version, input variables, retrieved chunk IDs, tool calls, output, token counts, latency breakdown (queue/TTFT/TPOT), cost, user feedback. Sampling and redaction policies manage volume and PII; full capture for errors and flagged interactions. Eval layers:</p>
 <pre><code>offline: golden datasets (input, expected behaviour/rubric), run on every change
@@ -580,6 +597,23 @@ judge calibration: judge vs human agreement measured; judges versioned like mode
 <p><strong>Q: Eval for agents?</strong> A: Task success, steps/cost per success, tool-error rates, intervention rate on benchmark task suites plus production traces.</p>
 <h2 id="operational-notes">Operational notes</h2>
 <p>Sampling strategy balances insight against cost and privacy: capture full traces for errors, low-confidence outputs, and user-flagged interactions; sample successes at a rate that yields statistically useful slice sizes; and retain aggregates indefinitely while raw traces expire. Eval datasets need the same lifecycle care — versioned, deduplicated, refreshed from production failures, and split so prompt tuning does not overfit the exact cases used for release gating. Report eval results with confidence intervals where sample sizes are small, and track judge-human agreement over time so a drifting judge is caught before it blesses a regression.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="how-large-must-an-eval-be-to-see-a-regression">How large must an eval be to see a regression?</h3>
+<p>For a binary quality metric with true rate \(p\), the standard error from \(n\) independent cases is \(\sqrt{p(1-p)/n}\). Comparing two model versions on independent samples roughly doubles variance, so the detectable difference at about \(95\%\) confidence is:</p>
+<div class="math-display">\[\Delta_{\min}\approx1.96\sqrt{\frac{2p(1-p)}{n}}\]</div>
+<p>At \(p=0.8\) and \(n=400\) per version, \(\Delta_{\min}\approx5.5\) percentage points: a suite that size cannot certify a \(2\)-point improvement. At \(n=2{,}500\), it falls to about \(2.2\) points. Paired evaluation on identical cases is more powerful because shared case difficulty cancels; McNemar-style analysis uses only discordant cases where versions disagree. If versions disagree on \(12\%\) of \(1{,}000\) cases, the comparison rests on roughly \(120\) informative cases, not \(1{,}000\). Judge noise adds another variance term. If judge labels flip with probability \(e\) independently, observed differences shrink by factor \((1-2e)\); at \(e=0.1\), a real \(5\)-point gain appears as \(4\) points. Sampling production traces follows the same maths per slice, which is why rare intents need stratified oversampling rather than uniform sampling.</p>
+<h3 id="a-translation-feature-varying-slice-prevalence">A translation feature, varying slice prevalence</h3>
+<p>Imagine a hypothetical document-translation feature handling \(300{,}000\) requests/day. The team samples \(1\%\) for judge scoring, yielding \(3{,}000\) scored traces/day, ample for overall quality. A legal-contract slice is only \(0.4\%\) of traffic, however, contributing about \(12\) sampled traces/day. Estimating its failure rate near \(p=0.1\) gives standard error \(\sqrt{0.09/12}\approx8.7\) percentage points, useless for detecting a \(3\)-point regression. Sensitivity to sampling design is stark: raising uniform sampling to \(5\%\) gives \(60\) legal traces/day and standard error \(3.9\) points, while multiplying judge cost fivefold. Stratified sampling that scores \(20\%\) of legal traces but \(0.5\%\) of general traffic yields \(240\) legal and about \(1{,}494\) general traces daily, reducing legal standard error to \(1.9\) points at lower total cost. If legal prevalence later rises to \(2\%\) during a product launch, the same strata produce \(1{,}200\) legal scores/day, so caps per slice should rebalance weekly.</p>
+<h3 id="blind-spots-in-otherwise-sound-dashboards">Blind spots in otherwise sound dashboards</h3>
+<p>Golden sets decay: once prompts are tuned against them repeatedly, scores measure memorisation of the suite rather than generalisation, so a held-out rotating set is essential. Judge models can prefer their own family's phrasing, longer answers, or confident tone, and a judge upgrade silently changes the metric definition. Trace sampling biased toward completed requests hides timeouts and abandonment, precisely where quality may be worst. User feedback is self-selected; angry users over-report, making thumbs-down rate a biased estimator unless calibrated against sampled review. Redaction can also destroy evaluability if it removes the numbers or names needed to check faithfulness, while retaining them creates privacy risk. Finally, offline gains may not transfer when retrieval, tools, or latency change user behaviour in production.</p>
+<h3 id="gating-rules-tied-to-evidence-strength">Gating rules tied to evidence strength</h3>
+<p>If the confidence interval for a release metric includes a regression larger than the predeclared tolerance, then do not ship on point estimates alone. If a critical slice has fewer than \(200\) scored cases in the evaluation window, then oversample that slice or block automated promotion. If judge-human agreement falls below Cohen's \(\kappa=0.6\) on a fresh calibration set, then suspend judge-based gating for that rubric. If production judge scores move more than three standard errors for two consecutive windows, then page the owner and compare model, prompt, retrieval, and judge versions before tuning anything. If error or flagged traces are sampled at \(100\%\) but successes below \(0.1\%\), then report slice metrics with explicit denominators. If a prompt change touches refusal or safety behaviour, then require the adversarial suite to pass with zero critical failures, regardless of aggregate gain.</p>
+<p>Cost accounting should follow the same slice logic. Judge calls, human review, and trace storage are cheapest when concentrated where uncertainty or harm is highest, rather than spread uniformly. Reporting cost per detected regression, alongside score movement, helps teams defend sampling budgets when finance asks why evaluation appears on the inference bill.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://opentelemetry.io/docs/">OpenTelemetry documentation</a></li>
+<li><a href="https://platform.openai.com/docs/guides/evals">OpenAI evaluation guide</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Traces: model/prompt versions, context IDs, tokens, latency, cost, feedback.</li>
@@ -590,7 +624,7 @@ judge calibration: judge vs human agreement measured; judges versioned like mode
 <li>Redact and retain traces under privacy policy.</li>
 </ul></article><nav class='pager'><a href='0302-agent-infrastructure-tool-execution-sandboxing-state.html'>&larr; Agent infrastructure: tool execution, sandboxing, state</a><a class='next' href='0304-guardrails-input-output-filtering-pii-redaction-abuse.html'>Guardrails: input/output filtering, PII redaction, abuse &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#how-large-must-an-eval-be-to-see-a-regression'>How large must an eval be to see a regression?</a><a class='toc-3' href='#a-translation-feature-varying-slice-prevalence'>A translation feature, varying slice prevalence</a><a class='toc-3' href='#blind-spots-in-otherwise-sound-dashboards'>Blind spots in otherwise sound dashboards</a><a class='toc-3' href='#gating-rules-tied-to-evidence-strength'>Gating rules tied to evidence strength</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Prefill vs decode phases and disaggregated serving · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="prefill-vs-decode-phases-and-disaggregated-serving">Prefill vs decode phases and disaggregated serving</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 15 · AI/ML system design &rsaquo; <span>Prefill vs decode phases and disaggregated serving</span></nav><div class='page-meta'>15 · AI/ML system design · 1,696 words · ~8 min read</div><article><h1 id="prefill-vs-decode-phases-and-disaggregated-serving">Prefill vs decode phases and disaggregated serving</h1>
 <blockquote>15.1 LLM inference serving · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>LLM inference has two computationally opposite phases. Prefill processes the whole prompt in parallel, building the KV cache — a compute-bound, matrix-matrix workload that saturates GPU FLOPs. Decode generates tokens one at a time per sequence — a memory-bandwidth-bound, matrix-vector workload that re-reads all weights per step. Disaggregated serving splits the phases onto separate GPU pools (DistServe, Splitwise, Mooncake-style systems), transferring KV cache from prefill to decode workers, so each pool can be scaled and tuned independently.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Running both phases on the same GPU forces interference: a long prefill stalls decode steps (TPOT spikes for everyone streaming), while decode-heavy batches leave FLOPs idle. The phases want different hardware settings too — prefill loves compute-dense GPUs and large batches, decode loves memory bandwidth and capacity. Disaggregation is specialisation: assembly line instead of one worker doing every job.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Prefill GPUs: compute-bound] --KV transfer--&gt; [Decode GPUs: BW-bound]
-   needs NVLink/InfiniBand; size pools separately by token rates</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Prefill GPUs: compute-bound] --KV transfer</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Decode GPUs: BW-bound]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">needs NVLink/InfiniBand; size pools separately by token rates</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Prefill GPUs: compute-bound] --KV transfer--&gt; [Decode GPUs: BW-bound]
+   needs NVLink/InfiniBand; size pools separately by token rates</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Arithmetic intensity separates the phases. Prefill of P tokens performs ~2 × params × P FLOPs with high data reuse; decode step for batch B performs ~2 × params × B FLOPs but must stream params bytes from HBM:</p>
 <pre><code>prefill time ~= 2 x N_params x P / GPU_FLOPS_utilised
@@ -575,6 +589,18 @@ KV transfer cost: kv_bytes = P x kv_per_token; 8k x 0.31 MB = 2.5 GB
 <p><strong>Q: Sizing the two pools?</strong> A: Prefill GPUs from prompt tokens/s ÷ per-GPU prefill rate; decode from output tokens/s and KV capacity; add headroom per pool independently.</p>
 <h2 id="operational-notes">Operational notes</h2>
 <p>Migration path matters in interviews: start colocated with chunked prefill, instrument TTFT and TPOT interference, and disaggregate only when measurements show phase interference or pool-ratio waste dominating cost. Teams that disaggregate prematurely inherit KV-transfer, placement, and failure-coupling complexity while their real bottleneck was queueing or batching policy. The measured prompt-to-output token ratio, reviewed as product features change, is the trigger metric for revisiting the decision.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The cleanest way to see why the phases diverge is arithmetic intensity, measured in FLOPs per byte moved from HBM. Prefill over \(P\) prompt tokens for a model with \(N\) parameters performs about \(2NP\) FLOPs while reading weights once, so intensity grows with \(P\) and quickly exceeds the machine balance of modern GPUs (hundreds of FLOPs per byte), making prefill compute-bound. Decode with batch \(B\) performs about \(2NB\) FLOPs per step but still streams roughly \(N\) weight bytes plus KV reads, so intensity is approximately \(B\) FLOPs per byte until \(B\) reaches the hundreds. The crossover batch where decode stops being purely bandwidth-bound is therefore:</p>
+<div class="math-display">\[B^{*} \approx \frac{\mathrm{peak\ FLOPS}}{\mathrm{HBM\ bandwidth}}, \qquad T_{\mathrm{step}} \approx \max\left(\frac{W}{\mathrm{BW}}, \frac{2NB}{\mathrm{FLOPS}}\right)\]</div>
+<p>where \(W\) is weight bytes. For a hypothetical accelerator at 900 TFLOP/s and 3 TB/s, \(B^{*} \approx 300\), far above the batch most latency-sensitive services run, which is why decode replicas look compute-idle yet cannot go faster. Disaggregation exploits exactly this: prefill workers can use tensor parallelism and FP8 compute aggressively, while decode workers want capacity for KV and bandwidth, possibly with less tensor parallelism because splitting decode across GPUs adds all-reduce latency to every step while only dividing the weight stream. The transfer term then decides feasibility: moving KV of \(P \cdot c\) bytes must be hidden under, or small compared with, the TTFT budget, and layer-wise pipelining means transfer of early layers overlaps computation of later ones rather than serialising after prefill.</p>
+<p>Second quantified example (hypothetical): a summarisation service with mean prompt 12,000 tokens, mean output 300 tokens, 60 requests/s, on a model whose KV costs 0.125 MiB per token. Prefill demand is 720,000 tokens/s; at a hypothetical 18,000 prefill tokens/s per GPU, that is 40 prefill GPUs. Decode demand is 18,000 output tokens/s; at 1,800 tokens/s per GPU at the TPOT SLO, 10 decode GPUs. KV transfer per request is about 1.5 GiB, aggregate roughly 90 GiB/s, comfortable inside an NVLink domain but a large fraction of a 400 Gb/s InfiniBand link per node pair if placement is careless. Sensitivity check: if prompt length doubles to 24,000 tokens at the same request rate, prefill GPUs double to 80 and transfer doubles to about 180 GiB/s, while decode is unchanged — a colocated fleet would have to grow everywhere, stranding decode capacity. If output length instead doubles to 600 tokens, decode GPUs double to 20 and prefill stays at 40, so the optimal pool ratio flips from 4:1 to 2:1; a fleet hard-wired to yesterday's ratio wastes a quarter of its GPUs after such a product change.</p>
+<p>Edge cases beyond the usual list: prefix-cache hits make effective prefill length much smaller than nominal prompt length, so sizing prefill pools on raw prompt tokens overprovisions when hit rates are high and underprovisions after a template change destroys hits. Speculative decoding shifts work between phases, since verification is a small prefill-like pass on decode workers, partially re-coupling the pools. Chunked prefill with very small chunks can degrade prefill efficiency through kernel launch and attention overheads, so interference is traded against total throughput, not eliminated free. Decode pools also fail differently: losing a decode worker destroys live KV for many streaming users, whereas losing a prefill worker usually costs one recomputed prompt, arguing for asymmetric redundancy. Finally, autoscaling signals lag because model loading takes minutes, so pool ratios must be provisioned for forecast mix, not reacted to minute-level spikes.</p>
+<p>Decision rules: if prompt-to-output ratio is near balanced and fleet size is small, then stay colocated with chunked prefill because transfer and scheduling complexity buys little. If one phase dominates cost by more than about 3:1 and interconnect exceeds KV transfer demand with headroom, then disaggregate because independent scaling repays the handoff. If TTFT SLO is tight but TPOT is loose, then spend on prefill parallelism and prefix caching rather than decode replicas, because queueing plus prefill owns TTFT. If TPOT p99 is the binding SLO, then isolate decode from prefill interference first, by chunking or disaggregation, because a single long prefill otherwise taxes every streaming user. If interconnect is Ethernet-class only, then do not disaggregate long-context workloads, because transfer time will exceed the interference it removes.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2407.05957">DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving</a></li>
+<li><a href="https://arxiv.org/abs/2311.18677">Splitwise: Efficient Generative LLM Inference Using Phase Splitting</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Prefill: compute-bound, parallel; decode: bandwidth-bound, sequential per sequence.</li>
@@ -585,7 +611,7 @@ KV transfer cost: kv_bytes = P x kv_per_token; 8k x 0.31 MB = 2.5 GB
 <li>SLOs: TTFT owned by prefill+queue, TPOT owned by decode batching.</li>
 </ul></article><nav class='pager'><a href='0289-kv-cache-management-and-pagedattention.html'>&larr; KV cache management and PagedAttention</a><a class='next' href='0291-speculative-decoding-and-draft-models.html'>Speculative decoding and draft models &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

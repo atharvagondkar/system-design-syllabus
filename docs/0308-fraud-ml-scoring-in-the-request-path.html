@@ -4,6 +4,9 @@
 <title>Fraud/ML scoring in the request path · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,32 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="fraud-ml-scoring-in-the-request-path">Fraud/ML scoring in the request path</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 15 · AI/ML system design &rsaquo; <span>Fraud/ML scoring in the request path</span></nav><div class='page-meta'>15 · AI/ML system design · 1,622 words · ~8 min read</div><article><h1 id="fraud-ml-scoring-in-the-request-path">Fraud/ML scoring in the request path</h1>
 <h2 id="definition">Definition</h2>
 <p>Fraud ML scoring evaluates a transaction, login, or account action in the request path and returns a risk score plus a decision — allow, challenge, review, or block — within tens of milliseconds. Features come from the request, device signals, account history, and velocity aggregates; labels arrive late and selectively, because only some fraud is ever confirmed and blocked transactions produce no outcome. The system is adversarial: attackers probe thresholds and adapt, so model quality, feature freshness, and decision policy must evolve together.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A fraud model is a bouncer who must decide in a blink, knowing that turning away a good customer costs money and admitting a thief costs more. The score is a probability; the decision is economics. Because attackers learn, yesterday's pattern is a depreciating asset, and features describing behaviour over windows (velocity, novelty, mismatch) usually outlast static attributes.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Transaction] --&gt; [Feature fetch &lt;10ms] --&gt; [Model score] --&gt; [Rules]
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">[Transaction]</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">[Feature fetch &lt;10ms]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">[Model score]</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">[Rules]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">allow / challenge / block</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Transaction] --&gt; [Feature fetch &lt;10ms] --&gt; [Model score] --&gt; [Rules]
                                                               |
-                                          allow / challenge / block</code></pre>
+                                          allow / challenge / block</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>The request path: API gateway → feature fetch (online store such as Redis/DynamoDB, p99 under 10 ms) → model inference (GBDT is common for tabular data; graph and sequence models add network signals) → rules/policy layer → decision with reason codes. Streaming pipelines (Kafka + Flink-style) maintain velocity counters: transactions per card/device/IP in 1m/1h/24h windows, distinct payees, amount z-scores versus account history.</p>
 <p>Decision thresholds come from expected value, not from 0.5:</p>
@@ -567,6 +587,23 @@ report precision, recall, and approval rate together at the threshold</code></pr
 <p><strong>Q: Attackers probe your threshold?</strong> A: Velocity/device features, randomised step-up in a band, honeypot signals, rapid updates; never expose scores to clients.</p>
 <p><strong>Q: Model service down mid-peak?</strong> A: Cached rules, step-up for high value, allow low value with post-hoc review — segment economics decided in advance.</p>
 <p><strong>Q: Why keep rules if ML is better?</strong> A: Compliance hard blocks, instant response to a live attack, guardrails when the model drifts.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="thresholds-from-loss-asymmetry-and-review-capacity">Thresholds from loss asymmetry and review capacity</h3>
+<p>Let \(p\) be calibrated fraud probability, \(L\) loss if fraud succeeds, \(M\) margin if a legitimate transaction completes, and \(F\) friction cost of challenging. Challenging is worthwhile when expected fraud loss avoided exceeds friction plus lost legitimate margin. A simplified boundary is:</p>
+<div class="math-display">\[pL &gt; (1-p)(M+F)\quad\Longrightarrow\quad p^*=\frac{M+F}{L+M+F}\]</div>
+<p>Calibration is essential: if scores are rank-ordered but not probabilities, this formula misplaces the threshold. Review capacity imposes a second constraint. If analysts can review \(C\) cases/day from \(N\) transactions, the review band can contain at most \(C/N\) of traffic, so thresholds must be chosen by expected loss per review, \(pL\), rather than arrival order. Velocity features obey counting limits too. A counter window of length \(w\) with event rate \(\lambda\) has Poisson noise \(\sqrt{\lambda w}\); very short windows detect bursts quickly but produce noisy rates for low-volume accounts. Feature stores must therefore carry counts, window lengths, and timestamps so models can distinguish “three events in a minute” from stale aggregates.</p>
+<h3 id="marketplace-payouts-varying-loss-size">Marketplace payouts, varying loss size</h3>
+<p>Consider a hypothetical marketplace releasing seller payouts, where fraud means funds leave and cannot be recovered. Daily payouts number \(400{,}000\), average margin retained is USD \(9\), and challenge friction plus support cost is USD \(3\). For a typical payout with potential loss \(L=\text{USD }600\), the threshold is \(p^*=12/612\approx1.96\%\). Sensitivity to amount is strong: for a USD \(60\) payout, \(p^*=12/72\approx16.7\%\), so most small payouts should flow unless signals are damning. For a USD \(6{,}000\) payout, \(p^*=12/6012\approx0.2\%\), meaning even weak suspicion justifies delay or verification. Review capacity sharpens the policy. If \(60\) analysts each resolve \(80\) cases/day, capacity is \(4{,}800\) reviews, only \(1.2\%\) of payouts. Sorting that queue by \(pL\) ensures a \(2\%\) risk on USD \(6{,}000\) (expected loss USD \(120\)) outranks a \(20\%\) risk on USD \(100\) (expected loss USD \(20\)). A single global probability threshold would invert that priority.</p>
+<h3 id="adversarial-and-operational-edge-cases">Adversarial and operational edge cases</h3>
+<p>Attackers perform card testing with tiny transactions, then strike before velocity windows mature. Account-takeover fraud may use the victim's own device and history, defeating novelty features. Friendly fraud and first-party misuse blur labels, because the authorised user later disputes a genuine purchase. Feature outages are dangerous if missing values default to zero, making risky transactions look clean; missingness itself should be a feature and a policy trigger. Model feedback censors outcomes: blocked attempts never reveal whether they were fraud, inflating apparent precision. Seasonal traffic shifts, such as holiday travel, mimic anomalies and can cause mass false declines. Finally, reason codes generated from correlated features may misstate the true driver, creating regulatory and support problems.</p>
+<h3 id="decision-rules-by-expected-value-and-failure-state">Decision rules by expected value and failure state</h3>
+<p>If \(pL\) exceeds the cost of step-up verification by a factor of three, then challenge even when \(p\) itself looks small. If payout or transfer amount rises tenfold, then recompute the threshold rather than reusing the retail-payment cutoff. If review queue volume exceeds capacity for two consecutive hours, then raise the review band by expected loss and auto-challenge the remainder instead of letting cases age. If velocity features are stale by more than \(60\) seconds during peak traffic, then treat high-value transactions as higher risk until freshness recovers. If the model service times out, then fail to step-up for amounts above the segment median and allow only low-value transactions with post-hoc review. If score distribution shifts sharply without a known traffic cause, then freeze threshold loosening and investigate drift before celebrating approval-rate gains.</p>
+<p>Calibration monitoring closes the loop between score and threshold. If predicted \(2\%\) risk buckets actually produce \(4\%\) fraud after labels mature, the economics formula is operating on fiction. Recalibration, isotonic or Platt scaling on recent matured data, should precede threshold changes so policy responds to risk rather than score drift.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.stripe.com/radar">Stripe Radar documentation</a></li>
+<li><a href="https://xgboost.readthedocs.io/en/stable/">XGBoost documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Score = probability; decision = expected value: block when P(fraud)·loss &gt; margin + friction.</li>
@@ -576,7 +613,7 @@ report precision, recall, and approval rate together at the threshold</code></pr
 <li>Grey zone → step-up auth, not decline; reason codes on every decision.</li>
 </ul></article><nav class='pager'><a href='0307-search-ranking-system-design-ml-retrieval.html'>&larr; Search ranking system design (ML + retrieval)</a><a class='next' href='0309-ml-model-deployment-shadow-canary-rollback.html'>ML model deployment: shadow, canary, rollback &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#thresholds-from-loss-asymmetry-and-review-capacity'>Thresholds from loss asymmetry and review capacity</a><a class='toc-3' href='#marketplace-payouts-varying-loss-size'>Marketplace payouts, varying loss size</a><a class='toc-3' href='#adversarial-and-operational-edge-cases'>Adversarial and operational edge cases</a><a class='toc-3' href='#decision-rules-by-expected-value-and-failure-state'>Decision rules by expected value and failure state</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

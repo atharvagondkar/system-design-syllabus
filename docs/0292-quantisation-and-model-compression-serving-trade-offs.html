@@ -4,6 +4,9 @@
 <title>Quantisation and model compression serving trade-offs · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,30 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="quantisation-and-model-compression-serving-trade-offs">Quantisation and model compression serving trade-offs</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 15 · AI/ML system design &rsaquo; <span>Quantisation and model compression serving trade-offs</span></nav><div class='page-meta'>15 · AI/ML system design · 1,700 words · ~8 min read</div><article><h1 id="quantisation-and-model-compression-serving-trade-offs">Quantisation and model compression serving trade-offs</h1>
 <blockquote>15.1 LLM inference serving · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Quantisation represents model weights (and optionally activations and KV cache) in lower-precision formats — FP16/BF16 to FP8, INT8, INT4 — shrinking memory footprint and bandwidth demand, which are the binding constraints in LLM serving. Related compression includes pruning (removing weights/structures), distillation (training a smaller model), and low-rank factorisation. Serving trade-off: smaller/faster/cheaper versus quality degradation that is task-dependent and must be measured, not assumed.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Decode speed is bounded by reading weights from HBM every step; halving weight bytes roughly doubles the step-rate ceiling and halves memory, freeing room for KV cache and larger batches. Models are surprisingly robust to precision loss because weights are over-parameterised — but robustness has cliffs, and they appear first in reasoning, rare tokens, and long contexts. Quantisation is buying hardware efficiency with a quality currency you must audit.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>FP16 70B = 140 GB   FP8/INT8 = 70 GB   INT4 = 35 GB (+scales)
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">FP16 70B = 140 GB FP8/INT8 = 70 GB INT4 = 35 GB (+scales)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">[Quantised weights]</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">[Faster decode: fewer bytes from HBM]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">gate on task evals, not perplexity alone</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>FP16 70B = 140 GB   FP8/INT8 = 70 GB   INT4 = 35 GB (+scales)
 [Quantised weights] --&gt; [Faster decode: fewer bytes from HBM]
-        gate on task evals, not perplexity alone</code></pre>
+        gate on task evals, not perplexity alone</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Schemes differ in what is quantised. <strong>Weight-only</strong> (GPTQ, AWQ: INT4/INT8 weights, FP16 activations) targets decode bandwidth and memory; dequantisation happens on the fly in kernels. <strong>Weight+activation</strong> (SmoothQuant, FP8 dynamic) also accelerates prefill compute on tensor cores with native FP8/INT8 support. Granularity matters: per-tensor scales are crude, per-channel better, group-wise (128-weight groups) standard for INT4. Calibration data determines scales/clipping; outliers in activations are the core difficulty, handled by smoothing, clipping, or keeping sensitive layers in higher precision.</p>
 <pre><code>memory: 70B params FP16=140 GB, FP8/INT8=70 GB, INT4=35 GB (+scales)
@@ -575,6 +592,18 @@ quality check: perplexity delta + task evals (reasoning, code, long-context)</co
 <p><strong>Q: What breaks first at INT4?</strong> A: Multi-step reasoning, rare-token handling, precise copying/arithmetic — exactly the capabilities premium tiers sell.</p>
 <h2 id="operational-notes">Operational notes</h2>
 <p>Rollout discipline mirrors model releases: quantised variants pass the same eval gates, shadow traffic compares outputs on real prompts, and canary percentages watch quality proxies and latency together. Keep the higher-precision variant deployable for instant rollback and for traffic classes where evals are marginal. Document which layers were kept in higher precision and why, because that detail determines both the real memory saving and the failure modes support teams will see.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Quantisation error analysis starts with the quantiser itself. For a group of weights mapped to \(k\)-bit integers with scale \(s\), each weight carries rounding error roughly uniform on \([-s/2, s/2]\), variance \(s^{2}/12\). Because \(s\) is set by the group's range, a single outlier weight inflates \(s\) and coarsens every other weight in the group — the mathematical reason group-wise scales and outlier-aware methods such as AWQ's activation-aware scaling or GPTQ's Hessian-based error compensation beat naive round-to-nearest. Error then propagates through layers: output perturbation grows with the product of layer gains, so early layers and sensitive projections (often down-projections and the LM head) deserve higher precision. The serving-side derivation is Amdahl's law applied to step time. If weight streaming is fraction \(f\) of decode step time and quantisation speeds that fraction by factor \(g\), overall speedup is:</p>
+<div class="math-display">\[S = \frac{1}{(1-f) + f/g}, \qquad T_{\mathrm{step}} = T_{\mathrm{weights}} + T_{\mathrm{KV}} + T_{\mathrm{overhead}}\]</div>
+<p>With \(f = 0.8\) and \(g = 4\) (FP16 to INT4 weight bytes), \(S = 1/(0.2+0.2) = 2.5\), not 4. As context lengthens, \(T_{\mathrm{KV}}\) grows and \(f\) shrinks, so the same INT4 model shows spectacular speedups on short chat and modest ones on 64k-context workloads. Prefill behaves differently again: weight-only quantisation leaves activation compute in FP16, so prefill gains come mainly from reduced weight traffic amortised over many prompt tokens — small. FP8 weight-plus-activation quantisation is the scheme that moves prefill, because tensor cores execute the matrix multiplies themselves at higher throughput.</p>
+<p>Second quantified example (hypothetical): a 32B model served for code completion, short contexts, batch 16. FP16 weights are 64 GB, fitting one 80 GB GPU with little KV room; step time measured hypothetically at 38 ms, of which weight streaming is about 30 ms. INT4 group-wise weights are about 16 GB plus scales, freeing roughly 48 GB for KV and larger batches; weight streaming falls to about 8 ms, but dequantisation and KV reads keep step time near 16 ms, a 2.4x gain rather than 4x. Sensitivity check: if context length doubles so KV reads grow from 5 ms to 10 ms of the step, INT4 step time rises to about 21 ms and the gain over FP16 shrinks toward 1.9x, while the memory saving still permits the larger batch that partially compensates in throughput. If batch instead doubles at short context, weight streaming amortises across more sequences, \(f\) falls, and quantisation's latency edge narrows further even as its capacity edge (fitting the batch at all) becomes decisive. Hypothetical quality: exact-match completion acceptance drops 1 point at INT4 but 4 points on rare-API suggestions, showing where the error concentrates.</p>
+<p>Edge cases beyond the usual list: calibration sets drawn from generic web text misrepresent code, maths, or low-resource languages, so scales are tuned for the wrong activation distribution and quality cliffs appear only for those users. Mixture-of-experts models quantise unevenly because rarely-routed experts see little calibration data and can degrade silently until a query routes to them. Quantised checkpoints also interact with speculative decoding: a draft distilled from the FP16 target may accept worse against an INT4 target whose distribution shifted. Numerical issues in dequantisation kernels can produce rare NaNs or overflow on specific shapes, visible only at particular batch and sequence lengths. Finally, embeddings and tied LM heads kept in FP16 can dominate memory for smaller models, so headline bytes-per-parameter overstates savings exactly where models are small.</p>
+<p>Decision rules: if the workload is decode-heavy, short-context, and memory-capped, then INT4 weight-only is the right lever because weight streaming dominates step time. If prefill dominates cost, then choose FP8 weight-plus-activation over INT4 weight-only, because only the former accelerates the matrix multiplies. If evals show reasoning or rare-token degradation beyond budget at INT4, then serve FP8 for that tier and route volume traffic to INT4, because quality loss is task-concentrated, not uniform. If the model is MoE or domain-specialised, then calibrate on representative traffic and validate per-expert or per-domain, because generic calibration hides the failure. If kernel benchmarks on your shapes show less than half the theoretical gain, then fix kernels or format before rollout, because bandwidth arithmetic is a ceiling, not a promise.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2210.17323">GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers</a></li>
+<li><a href="https://arxiv.org/abs/2306.00978">AWQ: Activation-aware Weight Quantization for LLM Compression and Acceleration</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Weight bytes drive decode: 70B = 140/70/35 GB at FP16/FP8/INT4.</li>
@@ -585,7 +614,7 @@ quality check: perplexity delta + task evals (reasoning, code, long-context)</co
 <li>Benchmark kernels end-to-end; theoretical gains need kernel support.</li>
 </ul></article><nav class='pager'><a href='0291-speculative-decoding-and-draft-models.html'>&larr; Speculative decoding and draft models</a><a class='next' href='0293-gpu-capacity-planning-and-cost-per-token.html'>GPU capacity planning and cost per token &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

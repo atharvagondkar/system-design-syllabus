@@ -4,6 +4,9 @@
 <title>Reverse ETL and operational data activation · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="reverse-etl-and-operational-data-activation">Reverse ETL and operational data activation</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 14 · Data engineering for systems &rsaquo; <span>Reverse ETL and operational data activation</span></nav><div class='page-meta'>14 · Data engineering for systems · 1,655 words · ~8 min read</div><article><h1 id="reverse-etl-and-operational-data-activation">Reverse ETL and operational data activation</h1>
 <blockquote>14.2 Serving data &amp; ML features · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Reverse ETL moves modelled data from the warehouse/lakehouse back into operational systems — CRM, marketing automation, support tools, ad platforms, product databases — so analytical insight drives action where work happens. Operational data activation is the broader goal: scores, segments, and aggregates computed centrally become fields, audiences, and triggers in the tools teams already use. Products like Hightouch and Census popularised the pattern; the engineering core is reliable, incremental, identity-aware sync.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Warehouses became the place where the complete customer picture is assembled, but sales reps live in Salesforce and marketers in ad platforms. Reverse ETL closes the loop: instead of exporting CSVs and manual uploads, governed pipelines push warehouse truth into operational tools continuously. The intuition is that data value decays with distance from the decision — activation shortens that distance.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Warehouse: segments/scores] --&gt; [Reverse ETL sync] --&gt; [CRM / ads / app]
-   diff-based upserts + deletes; respect suppression/opt-out</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Warehouse: segments/scores]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Reverse ETL sync]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[CRM / ads / app]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">diff-based upserts + deletes; respect suppression/opt-out</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Warehouse: segments/scores] --&gt; [Reverse ETL sync] --&gt; [CRM / ads / app]
+   diff-based upserts + deletes; respect suppression/opt-out</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>A sync defines a source model (SQL over warehouse), a destination object (CRM contact, audience list), a primary key for matching, and a schedule or trigger. Execution modes: <strong>full refresh</strong> (replace destination set), <strong>incremental upsert</strong> (only changed rows, detected via updated_at watermark or change capture), and <strong>audience diffing</strong> (add/remove members to match target segment). Identity resolution maps warehouse entities to destination records: deterministic keys (email, account ID) first, probabilistic matching only with care, because a wrong match writes one customer's data onto another's record.</p>
 <pre><code>sync cost ~= changed_rows x destination API cost per row (rate-limited!)
@@ -573,6 +590,18 @@ deletion policy: rows leaving segment -&gt; remove/archive/flag, explicitly chos
 <p><strong>Q: Identity resolution strategy?</strong> A: Deterministic keys with coverage metrics; probabilistic only for low-risk activation with confidence thresholds and audit.</p>
 <p><strong>Q: Freshness requirement is 5 minutes. Design change?</strong> A: Streaming/micro-batch source model, change-data-capture triggers, destination webhook/API limits become the constraint — negotiate SLA against them honestly.</p>
 <p><strong>Q: Privacy controls?</strong> A: Field-level minimisation per destination, consent checks in source model, erasure propagation list, audit log of every sync.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Reverse ETL throughput is bounded by the destination, so sync duration is a rate-limit division, not a warehouse query problem. If \(\Delta\) rows changed, the destination accepts batches of \(b\) rows at \(r\) requests per second, and a fraction \(\phi\) of calls fail or throttle and must retry, effective throughput is \(rb(1-\phi)\) rows per second and sync time is \(\Delta\) divided by that. Freshness is then sync interval plus sync duration plus source-model lag, and any SLA tighter than that sum is fiction regardless of scheduling. Diffing has its own cost: comparing current and previous model outputs is a hash join over \(N\) rows, cheap in the warehouse but requiring a stored snapshot or hash per row, so state grows linearly with audience size even when changes are few.</p>
+<div class="math-display">\[T_{\text{sync}} = \frac{\Delta}{r \, b \, (1-\phi)}, \qquad \text{freshness lag} = T_{\text{model}} + T_{\text{interval}} + T_{\text{sync}}\]</div>
+<p>Identity match rate deserves the same treatment as a correctness metric with a denominator. If match rate falls from 98.8% to 97%, the unmatched 1.8% of a large audience is not a rounding error but thousands of people receiving stale or no activation, and if unmatched rows correlate with a segment — new signups, a region, a merged account type — the bias lands exactly where campaigns act.</p>
+<p><strong>Second example (hypothetical).</strong> A support platform syncs health tiers for 1.4 million contacts into a helpdesk tool whose API allows 50 requests per second with batches of 100, and 2.5% of contacts change tier daily, so \(\Delta = 35{,}000\) rows. Ideal sync time is \(35{,}000 / (50 \times 100) = 7\) seconds; with a realistic 20% throttle-and-retry overhead it is under 9 seconds, so an hourly sync is easily fresh enough. A full refresh of 1.4 million rows would take about 280 seconds ideal and, worse, would burn the destination's daily API quota shared with support agents' own integrations. Sensitivity check: if the change rate doubles to 5% during a pricing migration, incremental sync time merely doubles to about 18 seconds and stays viable, while full refresh cost is unchanged and still quota-hostile; if the destination halves its rate limit to 25 requests per second, incremental sync still finishes in about 18 seconds, but a full-refresh design crosses from minutes into quota exhaustion. The robust design is the one whose cost scales with \(\Delta\), because \(\Delta\) is the variable the business controls least during incidents.</p>
+<p>Edge cases beyond identity and rate limits: destination picklist fields rejecting values that were valid when the model was built, so syncs fail on a handful of rows while reporting success overall; watermark ties, where many rows share one <code>updated_at</code> timestamp and a strict greater-than filter skips the tail of the tie group forever; ordering hazards in audience syncs, where adding before removing briefly targets people who just opted out; CRM record merges that retire the external ID the warehouse keys on, orphaning future updates; consent revocation racing an in-flight sync, so suppression must be checked at send time in the destination, not only at model build time; sandbox credentials accidentally pointed at production, or the reverse, silently activating test data; and email identity subtleties — case, plus-addressing, corporate aliases — that make deterministic matching less deterministic than it looks.</p>
+<p>Decision rules: if \(\Delta\) is a small fraction of \(N\), then use diff-based incremental sync with periodic full reconciliation, because cost should scale with change, not audience size. If the destination cannot delete, then write an explicit inactive flag and filter on it in every downstream use, because additive-only audiences accumulate the churned and the opted-out. If match rate drops beyond a set threshold, then halt activation and alert rather than syncing the matched subset, because partial activation is biased activation. If freshness demand is tighter than model lag plus sync duration, then fix the source model's cadence first, because scheduling syncs more often cannot recover staleness baked into the model. If a field could harm a customer when wrong — credit status, suppression, eligibility — then require validation gates and human-visible diffs before activation, because reverse ETL publishes warehouse errors into customer-facing systems.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.hightouch.com/getting-started/concepts">Hightouch documentation — data activation concepts</a></li>
+<li><a href="https://developer.salesforce.com/docs/atlas.en-us.api_asynch.meta/api_asynch/">Salesforce Bulk API developer guide</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Warehouse truth → operational tools via governed, incremental, idempotent syncs.</li>
@@ -583,7 +612,7 @@ deletion policy: rows leaving segment -&gt; remove/archive/flag, explicitly chos
 <li>Audit what was pushed, where, when — activation is externally visible.</li>
 </ul></article><nav class='pager'><a href='0282-real-time-analytics-serving-olap-engines.html'>&larr; Real-time analytics serving (OLAP engines)</a><a class='next' href='0284-data-lineage-and-cataloguing.html'>Data lineage and cataloguing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

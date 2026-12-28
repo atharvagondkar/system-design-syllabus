@@ -4,6 +4,9 @@
 <title>Streaming tokens: SSE delivery, cancellation, partial results · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,32 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="streaming-tokens-sse-delivery-cancellation-partial-results">Streaming tokens: SSE delivery, cancellation, partial results</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 15 · AI/ML system design &rsaquo; <span>Streaming tokens: SSE delivery, cancellation, partial results</span></nav><div class='page-meta'>15 · AI/ML system design · 1,037 words · ~5 min read</div><article><h1 id="streaming-tokens-sse-delivery-cancellation-partial-results">Streaming tokens: SSE delivery, cancellation, partial results</h1>
 <blockquote>15.1 LLM inference serving · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Token streaming delivers generated output incrementally to clients — typically Server-Sent Events (SSE) over HTTP, sometimes WebSockets — so users see text as it is produced instead of waiting for full completion. The design surface includes time-to-first-token optimisation, chunking/batching of token events, client disconnect and cancellation propagation to the GPU, partial-result persistence and billing, and reconnection/resume semantics.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Perceived latency is dominated by first token and steady flow, not total completion. Streaming converts a 20-second wait into a 0.5-second wait plus reading time. But it turns a simple request-response into a long-lived connection with failure modes at every layer — proxies buffering, clients vanishing, generators needing to stop — each of which must be designed rather than discovered.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[GPU engine] --tokens--&gt; [SSE stream] --&gt; [Client renders incrementally]
-        disconnect -&gt; cancel generation; persist partial + finish_reason</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[GPU engine] --tokens</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[SSE stream]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Client renders incrementally]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">disconnect</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">cancel generation; persist partial + finish_reason</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[GPU engine] --tokens--&gt; [SSE stream] --&gt; [Client renders incrementally]
+        disconnect -&gt; cancel generation; persist partial + finish_reason</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>SSE is the default transport: one-way server→client text events over HTTP/1.1 or HTTP/2, simple through proxies if buffering is disabled (<code>Cache-Control: no-cache</code>, <code>X-Accel-Buffering: no</code>, flush per event), with automatic client reconnection semantics that must be tamed (a reconnect must not regenerate and double-bill). WebSockets add bidirectional control (cancel, steer) at higher infrastructure cost. Token events are usually batched slightly — every token or every ~20–50 ms — balancing smoothness against per-event overhead; detokenisation must handle multi-byte UTF-8 split across tokens and markdown/code rendering incrementally.</p>
 <pre><code>perceived latency ~= TTFT; reading keeps pace if TPOT &lt; human reading rate
@@ -576,6 +596,18 @@ cancellation path: client disconnect -&gt; gateway -&gt; engine abort -&gt; free
 <p><strong>Q: Resume after network drop?</strong> A: Server buffers generated tokens per request ID for a window; reconnect with offset replays missed events instead of regenerating.</p>
 <h2 id="operational-notes">Operational notes</h2>
 <p>Client SDK design completes the picture: automatic reconnection with resume offsets, heartbeat events to distinguish slow generation from dead connections, and clear callbacks for token, completion, and error states. Heartbeats every fifteen to thirty seconds also keep intermediaries from closing idle-looking streams during long tool calls or queue waits. Document maximum generation duration and idle timeouts in the API contract so client teams set their own timeouts coherently instead of guessing.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Streaming capacity is a Little's-law problem before it is a protocol problem. Concurrent streams \(L = \lambda W\), where \(\lambda\) is arrival rate and \(W\) mean stream lifetime, but \(W\) for LLM generation is itself output length divided by token rate, so anything that lengthens outputs or slows TPOT inflates connection count proportionally. Each stream also carries per-connection state at every layer — socket buffers, TLS state, gateway bookkeeping, and a bounded token buffer for slow clients. If events are emitted every \(\Delta\) seconds and a client consumes at rate \(\mu\) while generation produces at rate \(r &gt; \mu\), buffer occupancy grows as \((r-\mu)t\), so unbounded buffering converts slow clients into memory exhaustion; the bound must be explicit:</p>
+<div class="math-display">\[L = \lambda \cdot \frac{E[O]}{\mathrm{token\ rate}}, \qquad \mathrm{buffer}_{\max} \ge (r-\mu) \cdot T_{\mathrm{stall}}\]</div>
+<p>Chunking interval trades smoothness against overhead: at 50 tokens/s generation, per-token events mean 50 small writes per second per stream, and with 20,000 streams that is a million writes per second across the gateway tier, each with framing and TLS record overhead. Batching to 50 ms windows cuts writes fivefold while adding at most 50 ms perceived latency, invisible against reading speed. Cancellation economics follow the same law: wasted GPU work per abandonment equals token rate times detection delay, so detection delay, not abandonment rate alone, is the controllable term. Heartbeats are the dual mechanism, distinguishing a slow-but-alive generation (long tool call, queued prefill) from a dead connection, and their interval must be shorter than the smallest idle timeout on the path.</p>
+<p>Second quantified example (hypothetical): a writing assistant at 350 requests/s peak, mean output 900 tokens at 45 tokens/s, so mean stream lifetime is 20 seconds and concurrency is about 7,000 streams. Event batching at 40 ms gives roughly 25 events/s per stream, about 175,000 events/s gateway-wide; per-token emission would be 315,000 events/s with smaller payloads and worse write amplification. Suppose 12% of users abandon at mean 35% completion, wasting on average 13 seconds of generation each if undetected: wasted slot-seconds are \(350 \times 0.12 \times 13 \approx 546\) per second, equivalent to roughly 27 continuously busy sequence slots. Sensitivity check: if mean output doubles to 1,800 tokens (long-form mode), concurrency doubles to about 14,000 streams and gateway connection limits, not GPU, may bind first. If cancellation detection delay halves from 2 seconds (polling-based) to 1 second, waste from abandonment after detection halves, but the larger win is moving from timeout-based detection at 30 seconds to socket-close detection near 100 ms, which cuts waste by more than an order of magnitude.</p>
+<p>Edge cases beyond the usual list: HTTP/2 multiplexing means one TCP connection carries many streams, so a single lossy connection head-of-line-blocks unrelated users' tokens at the transport layer. Mobile clients switching networks change IP addresses mid-stream, breaking connections that resume logic must treat as routine rather than error. Token events containing partial JSON or code need client-side incremental parsers; naive renderers flicker or execute incomplete content. Backpressure from a single slow consumer in a shared fan-out (one generation, many viewers) forces a policy choice between dropping events for laggards and slowing everyone. Finally, moderation that must inspect complete output conflicts with streaming: either tokens are held for screening, adding latency, or users may see content later retracted, a product and policy decision that architecture cannot dodge.</p>
+<p>Decision rules: if generation is one-way and clients are browsers or mobile apps, then default to SSE because HTTP infrastructure, proxies, and reconnection semantics already exist. If clients must steer, interrupt, or inject tool results mid-generation, then use WebSockets because bidirectional control is the actual requirement. If abandonment is measurable and GPU capacity is scarce, then invest in fast cancellation propagation before other optimisations, because detection delay multiplies waste. If output length is short (under roughly a second), then skip streaming complexity and return complete responses, because TTFT savings cannot repay connection management. If resume is promised, then buffer tokens server-side with offsets and idempotency keys from day one, because retrofitting exactly-once delivery onto auto-reconnecting clients is where double-billing bugs are born.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://html.spec.whatwg.org/multipage/server-sent-events.html">WHATWG HTML Standard: Server-Sent Events</a></li>
+<li><a href="https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events">MDN: Using Server-Sent Events</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Stream via SSE; disable proxy buffering; flush per token/small batch.</li>
@@ -586,7 +618,7 @@ cancellation path: client disconnect -&gt; gateway -&gt; engine abort -&gt; free
 <li>Idempotency/resume tokens prevent reconnect regeneration and double billing.</li>
 </ul></article><nav class='pager'><a href='0294-model-routing-and-cascading-small-to-large.html'>&larr; Model routing and cascading (small-to-large)</a><a class='next' href='0296-rate-limiting-and-fairness-for-ai-apis.html'>Rate limiting and fairness for AI APIs &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

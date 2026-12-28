@@ -4,6 +4,9 @@
 <title>Feature stores: online/offline consistency · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,41 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="feature-stores-online-offline-consistency">Feature stores: online/offline consistency</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 14 · Data engineering for systems &rsaquo; <span>Feature stores: online/offline consistency</span></nav><div class='page-meta'>14 · Data engineering for systems · 856 words · ~4 min read</div><article><h1 id="feature-stores-online-offline-consistency">Feature stores: online/offline consistency</h1>
 <blockquote>14.2 Serving data &amp; ML features · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A feature store is infrastructure for defining, computing, storing, and serving ML features consistently for both training (offline, bulk, historical) and inference (online, low-latency, current). Its central guarantee is point-in-time correctness: training examples use feature values as they were known at prediction time, and the same transformation logic produces values in both paths — eliminating training-serving skew, the silent killer of model quality. Examples include Feast, Tecton, Vertex AI Feature Store, and SageMaker Feature Store.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Models fail in production not only from bad algorithms but from features that differ between training and serving: a slightly different aggregation window, a value that leaked from the future, a stale cache. The feature store intuition is "define once, compute everywhere, join as-of": one feature definition, materialised to an offline store (warehouse/lake) for training and an online store (Redis/DynamoDB) for serving, with timestamps governing every join.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Raw data] --&gt; [Offline store: point-in-time joins] --&gt; [Training]
+<figure class="diagram"><svg viewBox="0 0 860 256" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">[Raw data]</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="35" text-anchor="middle">[Offline store: point-in-time</text>
+<text class="dg-text" x="430" y="52" text-anchor="middle">joins]</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">[Training]</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="113" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="138" text-anchor="middle">\</text>
+<line class="dg-arrow" x1="258" y1="133" x2="306" y2="133" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="108" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="129" text-anchor="middle">&gt; [Online store: low-latency</text>
+<text class="dg-text" x="430" y="146" text-anchor="middle">features]</text>
+<line class="dg-arrow" x1="554" y1="133" x2="602" y2="133" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="113" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="138" text-anchor="middle">&gt; [Serving]</text>
+<line class="dg-arrow" x1="430" y1="162" x2="430" y2="196" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="202" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="226" text-anchor="middle">same transform logic both paths (no skew)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Raw data] --&gt; [Offline store: point-in-time joins] --&gt; [Training]
      \------&gt; [Online store: low-latency features] ---&gt; [Serving]
-              same transform logic both paths (no skew)</code></pre>
+              same transform logic both paths (no skew)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Features are defined with entity keys (user_id, merchant_id), transformation logic, and TTL/freshness. Batch pipelines compute historical values into the offline store; streaming jobs or materialisation processes push latest values to the online store. Training set generation performs a <strong>point-in-time join</strong>: for each labelled event at time t, fetch the latest feature value with timestamp ≤ t (and within TTL):</p>
 <pre><code>training_row(event at t) = features where feature_ts &lt;= t
@@ -574,6 +602,18 @@ online read: get(entity_key) -&gt; latest materialised value, p99 &lt; 10-20 ms<
 <p><strong>Q: Real-time feature (last-5-minutes velocity) design?</strong> A: Stream processor with keyed windowed state, writes to online store and appends to offline log for PIT reconstruction; define late-data policy.</p>
 <p><strong>Q: Feature freshness SLA missed — model behaviour?</strong> A: Serve stale within TTL, else default/imputed value plus a missingness indicator the model was trained with; never block scoring on feature infra.</p>
 <p><strong>Q: When skip the feature store?</strong> A: Single batch model, features internal to one pipeline; adopt when sharing, real-time serving, or skew incidents justify it.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Online-offline consistency can be decomposed into two independent error terms: staleness, how old the served value is, and skew, whether the same inputs would produce the same value in both paths. Staleness is governed by the materialisation period. If features are pushed to the online store every \(T\) seconds and requests arrive uniformly, the age of the value a request sees is uniform on \([0, T]\) plus pipeline lag \(\ell\), so mean age is \(T/2 + \ell\) and the fraction of requests seeing data older than a freshness budget \(B\) is \(\max(0, (T + \ell - B)/T)\). Write load moves inversely: materialising \(E\) entities every \(T\) seconds costs \(E/T\) writes per second whether or not values changed, unless change-data-capture filters to the fraction \(c\) that actually moved.</p>
+<div class="math-display">\[\text{mean age} = \frac{T}{2} + \ell, \qquad \text{writes/s} = \frac{cE}{T}, \qquad P(\text{age} &gt; B) = \max\left(0, \frac{T + \ell - B}{T}\right)\]</div>
+<p>Point-in-time correctness has a second, quieter dimension: bitemporality. A feature row has an event time, when the underlying fact was true, and a creation or ingestion time, when the system could first know it. Joining only on event time lets backfilled or corrected values leak into training rows dated before the correction existed, even though event-time order looks clean. Strict point-in-time joins constrain both clocks.</p>
+<p><strong>Second example (hypothetical).</strong> A subscription churn model serves 12 million accounts with 25 features each. Materialising hourly (\(T = 3{,}600\) s, lag \(\ell = 300\) s) gives mean feature age of 35 minutes and, against a 45-minute freshness budget, about \((3{,}900 - 2{,}700)/3{,}600 = 33\%\) of requests exceed budget. Full materialisation writes \(12 \times 10^6 / 3{,}600 \approx 3{,}333\) entity updates per second; with change filtering at \(c = 4\%\) that falls to about 133 per second. Sensitivity check: halving \(T\) to 30 minutes cuts mean age to 20 minutes and budget violations to zero, but doubles write load; doubling entities to 24 million doubles writes and online storage while leaving age unchanged, because age depends on period, not population. If lag \(\ell\) doubles to 600 s instead, mean age rises only to 40 minutes yet violations jump, showing tail freshness is lag-sensitive while average freshness is period-sensitive — monitor both separately.</p>
+<p>Edge cases beyond leakage and stale jobs: entity merges and splits, where two account IDs become one and historical features must be re-keyed or training rows point at a dead entity; TTL boundary semantics, where a feature exactly at TTL age is included offline but expired online, producing skew concentrated on sparse entities; on-demand transformations whose code version differs between the training library and the serving runtime, so identical inputs diverge; cold entities whose default values dominate early predictions, meaning the model's behaviour on defaults, not on real features, decides new-user quality; daily features computed in a timezone that shifts with daylight saving, so the offline window and online window disagree twice a year; and deleted entities whose features persist online after erasure, turning a consistency system into a compliance liability.</p>
+<p>Decision rules: if freshness violations matter more than mean age, then attack pipeline lag \(\ell\) before shortening \(T\), because the tail term is lag-driven. If only a small fraction \(c\) of entities change per period, then use change-data-capture materialisation rather than full pushes, because write cost scales with \(cE/T\), not \(E/T\). If corrections and backfills are common in source data, then require bitemporal point-in-time joins with creation-time cutoffs, because event-time-only joins leak future knowledge. If a feature's offline and online code cannot literally be the same artifact, then log served values and replay-compare continuously, because skew will otherwise be discovered by model metrics weeks later. If one model and one team own all features, then skip the platform and share a library, because the store's value is coordination across consumers, not storage.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.feast.dev/">Feast documentation — point-in-time joins and online serving</a></li>
+<li><a href="https://docs.aws.amazon.com/sagemaker/latest/dg/feature-store.html">Amazon SageMaker Feature Store developer guide</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Define once; materialise offline (training) and online (serving) from shared logic.</li>
@@ -584,7 +624,7 @@ online read: get(entity_key) -&gt; latest materialised value, p99 &lt; 10-20 ms<
 <li>Version feature definitions; models pin versions for reproducibility.</li>
 </ul></article><nav class='pager'><a href='0279-deduplication-in-analytics-pipelines.html'>&larr; Deduplication in analytics pipelines</a><a class='next' href='0281-pre-aggregation-and-rollup-design.html'>Pre-aggregation and rollup design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

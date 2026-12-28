@@ -4,6 +4,9 @@
 <title>RAG system design at scale · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,38 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="rag-system-design-at-scale">RAG system design at scale</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 15 · AI/ML system design &rsaquo; <span>RAG system design at scale</span></nav><div class='page-meta'>15 · AI/ML system design · 1,602 words · ~8 min read</div><article><h1 id="rag-system-design-at-scale">RAG system design at scale</h1>
 <blockquote>15.2 RAG, agents &amp; ML platforms · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Retrieval-augmented generation grounds LLM answers in retrieved documents: an ingestion pipeline chunks and embeds a corpus into a vector/hybrid index; at query time, relevant chunks are retrieved, reranked, assembled into context, and the model generates an answer with citations. At scale, the system is two production pipelines — indexing with freshness/deletion propagation, and serving with latency/cost budgets — plus evaluation of retrieval quality and answer faithfulness as separate concerns.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The model is a reasoning engine with stale, generic knowledge; retrieval supplies current, specific, permissioned facts. Quality is usually retrieval-bound: if the right chunk is not in context, no prompt engineering saves the answer. Design therefore starts from corpus and query analysis — what documents, what questions, what freshness — not from model choice.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Docs] --&gt; [Chunk + embed] --&gt; [Vector + BM25 index]
-[Query] --&gt; [Hybrid retrieve] --&gt; [Rerank] --&gt; [LLM + citations]</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Docs]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Chunk + embed]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Vector + BM25 index]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="122" text-anchor="middle">[Query]</text>
+<line class="dg-arrow" x1="184" y1="118" x2="232" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="122" text-anchor="middle">[Hybrid retrieve]</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="122" text-anchor="middle">[Rerank]</text>
+<line class="dg-arrow" x1="628" y1="118" x2="676" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="122" text-anchor="middle">[LLM + citations]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Docs] --&gt; [Chunk + embed] --&gt; [Vector + BM25 index]
+[Query] --&gt; [Hybrid retrieve] --&gt; [Rerank] --&gt; [LLM + citations]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Ingestion: source connectors → parsing (PDF/HTML/tables) → chunking (structure-aware, ~256–1,024 tokens, overlap) → embedding → index (vector ANN + BM25 for hybrid) with metadata (tenant, ACLs, timestamps, source version). Serving: query understanding (rewrite, decompose, HyDE variants) → hybrid retrieval (dense + sparse, reciprocal rank fusion) → reranking (cross-encoder over top 50–200) → context assembly (dedupe, order, token budget) → generation with citation instructions → post-checks (groundedness). Key quantities:</p>
 <pre><code>recall@k of retriever bounds answer quality; reranker lifts precision@top
@@ -577,6 +603,18 @@ latency budget: embed 20ms + ANN 30ms + rerank 80ms + TTFT ... p95 target</code>
 <p><strong>Q: Cost reduction levers?</strong> A: Smaller embedding dims/quantised vectors, caching frequent queries, rerank fewer candidates, route simple queries to small models.</p>
 <h2 id="operational-notes">Operational notes</h2>
 <p>Operational maturity shows in corpus lifecycle management: owners per source, scheduled re-validation of connectors, duplicate and near-duplicate document handling, and quality sampling of newly indexed content before it answers users. Query analytics — zero-result queries, low-confidence retrievals, thumbs-down clusters — form the backlog for corpus and chunking improvements. A RAG system without that feedback loop decays as documents and questions drift apart, even if every component stays technically healthy.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>RAG quality decomposes multiplicatively, which is why single-number accuracy hides the fixable term. An answer is grounded only if the needed evidence is retrieved, survives reranking into the context budget, and is then used faithfully by the generator. If those stage probabilities are \(R\), \(K\), and \(F\), end-to-end grounded-answer rate is bounded by their product, and improving the strongest stage yields little. Retrieval recall itself depends on chunking geometry: a fact spanning a chunk boundary is retrievable only if overlap or parent-child structure preserves it, while overly large chunks dilute embedding similarity because the vector averages many topics. The context budget imposes a second derivation: with budget \(C\) tokens and chunk size \(s\), at most \(C/s\) chunks fit, so precision at that cutoff, not recall at large \(k\), is what generation sees:</p>
+<div class="math-display">\[P(\mathrm{grounded}) \le R \cdot K \cdot F, \qquad \mathrm{chunks\ in\ context} \le \frac{C}{s}\]</div>
+<p>Latency and cost scale with the same variables: reranking \(n\) candidates with a cross-encoder costs roughly \(n\) forward passes, generation cost grows with context tokens, and embedding the corpus is a one-time cost amortised over queries — until the embedding model changes and the entire corpus must be re-embedded, a migration whose cost is proportional to corpus size and whose dual-index period doubles index memory. Freshness adds a queueing term: ingestion throughput must exceed document change rate at peak, or lag grows unboundedly regardless of average capacity.</p>
+<p>Second quantified example (hypothetical): a pharmaceutical regulatory-affairs assistant over 400,000 documents averaging 6,000 tokens, chunked at 400 tokens with overlap, yielding about 7.5M chunks. Embedding at 768 dimensions FP16 is about 11.5 GB of vectors. Queries run 30,000/day; hybrid retrieval returns 120 candidates, reranking to 10 chunks gives 4,000 context tokens. Labelled evaluation hypothetically finds recall@120 of 0.94, rerank survival to top-10 of 0.93, and faithful use of 0.96, bounding grounded answers near 0.84 — the retrieval stage is the largest leak. Sensitivity check: if chunk size doubles to 800 tokens, chunk count roughly halves and index shrinks, but only 5 chunks fit the same context budget and embedding dilution hypothetically drops recall@120 to 0.89, lowering the bound to about 0.79 despite cheaper infrastructure. If rerank candidates double to 240, recall headroom rises but rerank latency roughly doubles; at a p95 budget already tight, that trade fails unless a distilled reranker replaces the cross-encoder. If document change rate doubles during a regulatory submission crunch, ingestion lag, not query serving, becomes the freshness risk.</p>
+<p>Edge cases beyond the usual list: near-duplicate documents with conflicting versions (draft versus approved policy) retrieve together, and the generator must prefer the authoritative one — metadata-aware ranking, not similarity, decides. Tables and figures carry meaning in layout that text extraction destroys, so numeric answers fail while prose answers shine. Queries in a different language than the corpus degrade dense retrieval unevenly across language pairs. Permission filters with high selectivity can leave too few candidates after filtering, requiring over-fetch multipliers tuned per tenant. Finally, feedback loops where generated answers are indexed back into the corpus let hallucinations become retrieved evidence, compounding error with a veneer of citation.</p>
+<p>Decision rules: if grounded-answer rate is low, then measure stage probabilities separately and fix the smallest term first, because the product bound makes other work nearly invisible. If facts are short and queries specific, then use smaller chunks with parent expansion, because precision at the context cutoff dominates. If exact identifiers, codes, or names matter, then hybrid retrieval is mandatory, because dense embeddings blur precisely those tokens. If freshness SLA is minutes, then design streaming ingestion and tombstone propagation before tuning prompts, because stale evidence cannot be prompted away. If embedding model migration is planned, then budget dual-index memory and re-embedding time as a launch gate, because mixed vector spaces silently destroy recall.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2005.11401">Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks</a></li>
+<li><a href="https://arxiv.org/abs/2104.08663">BEIR: A Heterogeneous Benchmark for Zero-shot Evaluation of Information Retrieval Models</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Retrieval quality bounds answer quality: measure recall@k, rerank for precision.</li>
@@ -587,7 +625,7 @@ latency budget: embed 20ms + ANN 30ms + rerank 80ms + TTFT ... p95 target</code>
 <li>Eval retrieval and answers separately; regression-test every change.</li>
 </ul></article><nav class='pager'><a href='0298-multi-model-and-multi-provider-gateway-design.html'>&larr; Multi-model and multi-provider gateway design</a><a class='next' href='0300-vector-search-serving-ann-index-scaling-and-sharding.html'>Vector search serving: ANN index scaling and sharding &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Prompt caching and semantic caching · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,40 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="prompt-caching-and-semantic-caching">Prompt caching and semantic caching</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 15 · AI/ML system design &rsaquo; <span>Prompt caching and semantic caching</span></nav><div class='page-meta'>15 · AI/ML system design · 1,645 words · ~8 min read</div><article><h1 id="prompt-caching-and-semantic-caching">Prompt caching and semantic caching</h1>
 <blockquote>15.1 LLM inference serving · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Prompt (prefix) caching reuses KV-cache computation for repeated prompt prefixes — system prompts, tool definitions, few-shot examples, shared documents — so only the uncached suffix is prefilled. Semantic caching goes further: embedding incoming prompts and returning a previous response when a sufficiently similar prompt was answered before. The first is exact and safe; the second is approximate and a correctness risk managed by similarity thresholds and scope restrictions.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Production prompts are mostly repetition: the same 2,000-token system prompt and tool schemas precede every request, and users ask near-identical questions. Recomputing identical prefixes is burning GPU on known answers. Prefix caching exploits exact repetition in the computation; semantic caching exploits approximate repetition in the question — with correspondingly different risk.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Prompt prefix] --&gt; [Prefix/KV cache: exact match] --&gt; [Skip prefill]
+<figure class="diagram"><svg viewBox="0 0 860 246" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Prompt prefix]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Prefix/KV cache: exact match]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Skip prefill]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="103" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="128" text-anchor="middle">[Similar query]</text>
+<line class="dg-arrow" x1="258" y1="123" x2="306" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="119" text-anchor="middle">[Semantic cache: embedding</text>
+<text class="dg-text" x="430" y="136" text-anchor="middle">match]</text>
+<line class="dg-arrow" x1="554" y1="123" x2="602" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="103" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="128" text-anchor="middle">[Cached answer]</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">never semantic-cache personalised/permissioned answers</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Prompt prefix] --&gt; [Prefix/KV cache: exact match] --&gt; [Skip prefill]
 [Similar query] --&gt; [Semantic cache: embedding match] --&gt; [Cached answer]
-        never semantic-cache personalised/permissioned answers</code></pre>
+        never semantic-cache personalised/permissioned answers</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Prefix caching hashes KV blocks by token content and position; a new request matching cached prefix blocks reuses them, prefilling only the remainder. Providers expose this as discounted cached-input tokens with TTLs (minutes), requiring prefix stability: dynamic content (timestamps, user names) placed early destroys match; prompt structure should be static-first, variable-last. Cache affinity routing sends requests sharing prefixes to replicas holding them. Economics:</p>
 <pre><code>prefill saving = cached_tokens / total_prompt_tokens of prefill compute &amp; TTFT
@@ -575,6 +602,18 @@ semantic cache: hit if cosine(embed(q), embed(q_cached)) &gt;= threshold (e.g. 0
 <p><strong>Q: Prefix cache vs semantic cache — choose?</strong> A: Prefix always (exact, safe); semantic only where repetition is high and wrong-answer cost is low and measured.</p>
 <p><strong>Q: Cache affinity routing trade-off?</strong> A: Routing to cache-holding replica saves prefill but can imbalance load; consistent hashing with load-aware spillover.</p>
 <p><strong>Q: How do providers price cached tokens and why?</strong> A: Discounted input rate reflecting saved prefill compute; design prompts to maximise cached fraction.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Prefix-cache value follows from where a prompt's tokens sit, not just how many repeat. Prefill cost is roughly linear in uncached tokens for the MLP and projection work but attention adds a quadratic term: processing a suffix of length \(u\) attending over a cached prefix of length \(p\) still computes attention scores between suffix queries and all \(p+u\) keys. So caching a 90% prefix does not remove 90% of prefill latency; the remaining suffix pays cross-attention over the full context. If \(a\) is per-token linear cost and \(b\) per-pair attention cost, prefill time with cached prefix \(p\) and suffix \(u\) is approximately:</p>
+<div class="math-display">\[T(p,u) \approx a u + b u (p+u), \qquad \mathrm{saving} = 1 - \frac{T(p,u)}{T(0,p+u)}\]</div>
+<p>For long contexts the \(b u p\) term dominates, which is why providers discount cached tokens heavily yet TTFT improvements saturate, and why keeping the uncached suffix short matters as much as maximising cached length. Semantic caching has a different derivation: expected value equals hit rate times generation cost saved, minus false-hit rate times cost of a wrong answer, minus embedding and ANN lookup cost on every query including misses. Because lookup cost is paid always and savings only on hits, a semantic cache with low hit rate is a tax; because false-hit cost is denominated in trust, refunds, or safety rather than tokens, the break-even threshold is usually set by risk, not compute. Threshold choice is a receiver-operating-characteristic problem on labelled pairs, and the curve shifts with embedding model, language, and domain, so thresholds do not transfer between deployments.</p>
+<p>Second quantified example (hypothetical): a travel-booking assistant, prompt 3,200 tokens of which 2,600 are stable instructions and tool schemas, 600 vary per request, at 220 requests/s. Prefix caching removes 81% of prompt tokens from prefill; using the formula with attention share significant at this length, TTFT prefill component falls by a hypothetical 68%, and prefill fleet need drops from 22 GPUs to about 8. A semantic layer over destination FAQs sees 18% hit rate at threshold 0.97, saving whole generations on those queries. Sensitivity check: if a prompt redesign moves a per-user loyalty block of 300 tokens ahead of the stable section, cacheable prefix collapses to near zero until restructured — hit rate is a prompt-layout property, not a traffic property. If semantic threshold is loosened to 0.93 and hit rate doubles to 36%, but labelled evaluation shows false hits rising from 0.4% to 3.1% of hits, then wrong-answer servings rise from about 0.07% to 1.1% of all queries, likely swamping the extra compute saving. If TTL halves, hit rate falls for slowly repeating queries while staleness risk falls with it, trading cost for freshness explicitly.</p>
+<p>Edge cases beyond the usual list: cache write premiums mean a prefix used once costs more than no caching, so one-off long documents should not be marked cacheable where providers charge for writes. Concurrent first requests with the same new prefix all miss and duplicate prefill, a thundering-herd effect at deploy time when templates change. Tool-schema serialisation order from JSON libraries can vary between services, producing semantically identical but token-different prefixes that never match. Semantic caches keyed without locale serve answers in the wrong language or currency with high embedding similarity. Finally, cached responses can embed citations or prices that were correct at write time, and invalidation must follow source-data versioning, not just time.</p>
+<p>Decision rules: if a stable prefix exceeds roughly a thousand tokens and repeats within TTL, then enable prefix caching and restructure prompts static-first, because savings are exact and risk-free. If prompts are mostly unique, then skip provider cache writes where they carry a premium, because paying to cache single-use prefixes loses money. If wrong-answer cost is high or answers are personalised, then do not semantic-cache regardless of hit rate, because false-hit cost dominates the equation. If semantic caching is used, then tune threshold on labelled pairs from your own traffic and scope by tenant, version, and locale, because imported thresholds misprice risk. If hit rate drops after a release, then diff prompt serialisation before blaming traffic, because layout changes are the usual cause.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching">Claude API documentation: Prompt caching</a></li>
+<li><a href="https://docs.vllm.ai/en/v0.34.0/features/automatic_prefix_caching/">vLLM automatic prefix caching documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Prefix cache: exact-match KV reuse; static-first prompt structure; route for affinity.</li>
@@ -585,7 +624,7 @@ semantic cache: hit if cosine(embed(q), embed(q_cached)) &gt;= threshold (e.g. 0
 <li>Never semantic-cache personalised, permissioned, or volatile answers.</li>
 </ul></article><nav class='pager'><a href='0296-rate-limiting-and-fairness-for-ai-apis.html'>&larr; Rate limiting and fairness for AI APIs</a><a class='next' href='0298-multi-model-and-multi-provider-gateway-design.html'>Multi-model and multi-provider gateway design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

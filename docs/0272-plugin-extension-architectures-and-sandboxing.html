@@ -4,6 +4,9 @@
 <title>Plugin/extension architectures and sandboxing · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,30 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="plugin-extension-architectures-and-sandboxing">Plugin/extension architectures and sandboxing</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Plugin/extension architectures and sandboxing</span></nav><div class='page-meta'>13 · Architecture patterns · 1,707 words · ~9 min read</div><article><h1 id="plugin-extension-architectures-and-sandboxing">Plugin/extension architectures and sandboxing</h1>
 <blockquote>13.2 Tenancy, regions &amp; platforms · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A plugin architecture lets third-party or separately-deployed code extend a host product through a defined API surface — hooks, extension points, and capability grants — without modifying the host. Sandboxing is the isolation layer that makes this safe: restricting what plugin code can access (filesystem, network, memory, CPU, host internals) so a buggy or malicious plugin cannot compromise the host or other tenants. Examples range from browser extensions and VS Code extensions to Shopify Functions, Slack apps, database user-defined functions, and WASM-based plugin systems (Envoy filters, Extism).</p>
 <h2 id="intuition">Intuition</h2>
 <p>Plugins convert a product into a platform: value grows with other people's code. But every plugin is untrusted code running near your data. The design tension is power versus blast radius — a rich API makes plugins useful and dangerous in equal measure. The mature answer is capability-based design: plugins receive narrow, explicit permissions (read orders, write a metafield, call these two endpoints) rather than ambient authority over the whole system.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Host app] --&gt; [Plugin sandbox: quotas, no ambient creds] --&gt; [Result]
-   isolation: process/microVM/WASM; egress allowlist, CPU/time caps</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 162" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">[Host app]</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="35" text-anchor="middle">[Plugin sandbox: quotas, no</text>
+<text class="dg-text" x="430" y="52" text-anchor="middle">ambient creds]</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">[Result]</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">isolation: process/microVM/WASM; egress allowlist, CPU/time caps</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Host app] --&gt; [Plugin sandbox: quotas, no ambient creds] --&gt; [Result]
+   isolation: process/microVM/WASM; egress allowlist, CPU/time caps</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Isolation mechanisms form a spectrum. <strong>In-process</strong> plugins (shared library, same runtime) are fastest and least safe — a crash or memory bug kills the host. <strong>Separate processes</strong> with IPC add crash isolation and OS-level resource limits (cgroups, seccomp). <strong>MicroVMs</strong> (Firecracker) give hardware-virtualised isolation with ~100 ms boot, used for multi-tenant code execution. <strong>WebAssembly</strong> sandboxes run near-native speed with a capability model: the module can only call host functions explicitly imported, memory is linear and bounds-checked, and fuel/epoch metering caps CPU. Deterministic resource accounting is the formal core:</p>
 <pre><code>quota enforcement: CPU_ms &lt;= budget, memory &lt;= cap, wall_time &lt;= deadline
@@ -572,6 +590,18 @@ egress: allowlisted hosts only; no ambient network, DNS, or metadata endpoint</c
 <p><strong>Q: How do you review permissions?</strong> A: Manifest declares scopes; install UI shows them; sensitive scopes need platform review; runtime enforces regardless of review quality.</p>
 <p><strong>Q: A popular plugin starts timing out. Response?</strong> A: Per-plugin metrics identify it, circuit-breaker sheds its executions, merchant notified, platform unaffected — attribution is designed in from day one.</p>
 <p><strong>Q: Multi-tenant fairness?</strong> A: Per-tenant concurrency and CPU quotas, queueing per tenant, and bulkheads so one merchant's sale event cannot starve others.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Plugin capacity is a queueing system where the host sets the service rate and plugins set the service time. If requests arrive at rate \(\lambda\), each invoking \(m\) plugins sequentially with mean CPU time \(t\) each, total plugin CPU demand is \(\lambda m t\) cores, and utilisation against a pool of \(C\) cores is \(\rho=\lambda m t / C\). Latency tails follow the usual queueing blow-up as \(\rho\) approaches one, but with a twist: service time is adversarially distributed, because the slowest installed plugin, not the average, determines a given merchant's experience, and a single plugin with a heavy tail exports that tail to every request it touches. Fuel metering converts CPU time into a deterministic instruction budget, which makes worst-case cost provable in a way wall-clock timeouts never are, since a timeout fires after the damage to latency is done.</p>
+<div class="math-display">\[\rho=\frac{\lambda m t}{C}, \qquad \text{added p99} \approx \sum_{i=1}^{m} t_i^{(p99)}, \qquad \text{fuel} \geq \text{instructions} \times \text{cost per instruction}\]</div>
+<p>Isolation overhead has a similar decomposition. In-process calls cost nanoseconds but share fate; IPC to a separate process adds serialisation proportional to payload size; WASM instantiation from a precompiled module is sub-millisecond but host-function crossings still copy data; microVM boot is tens to hundreds of milliseconds unless snapshot-restored. The right comparison is therefore overhead per invocation multiplied by invocation rate, plus the expected loss from the isolation failures each option permits — a rare sandbox escape with catastrophic cost can outweigh a permanent small latency tax, which is why trust level, not speed alone, selects the mechanism.</p>
+<p><strong>Second hypothetical example.</strong> Consider, hypothetically, a marketplace running seller pricing plugins on product-page renders: 6,000 renders per second, each invoking one plugin averaging 4 ms of CPU. Demand is \(6{,}000 \times 0.004 = 24\) cores; provisioning 32 cores gives \(\rho=0.75\), workable but with visible queueing at peaks. Sensitivity check: if a platform feature lets sellers chain three plugins per render, demand triples to 72 cores and the same pool saturates, so chaining must be priced, capped, or parallelised with a join timeout. If the per-plugin timeout is halved from 50 ms to 25 ms, worst-case added latency falls, but plugins doing legitimate work near the old limit start failing open, silently dropping seller pricing rules — timeout policy is a product decision about whose logic gets sacrificed, not merely a safety knob.</p>
+<p>Edge cases beyond the familiar list include timing side channels, where a plugin infers other tenants' data from shared-cache or CPU contention patterns despite perfect memory isolation. Compiled-module caches can leak state if instances are reused without resetting globals, turning a performance pool into a cross-tenant channel. Plugin updates mid-request create version skew within one checkout unless the version is pinned at request start. Output-size bombs — a plugin returning a huge or deeply nested structure — shift the denial-of-service into the host's deserialiser, so quotas must cover output bytes and nesting depth. Host functions create confused-deputy risk when a plugin passes an identifier belonging to another tenant and the host acts on it without re-checking ownership. Transitive dependencies mean the reviewed plugin may load unreviewed code at runtime unless the sandbox forbids dynamic loading and network fetches of code.</p>
+<p>Decision rules: if plugin code is untrusted and latency budget is under roughly 10 ms, then choose WASM with fuel metering, because process and microVM overheads consume the budget before logic runs. If plugins need arbitrary languages, syscalls, or long-running computation, then use microVMs or remote execution and accept the latency, because capability breadth outweighs speed there. If a hook sits on a revenue path, then fail open with loud merchant-visible errors, whereas if it enforces compliance or safety, then fail closed, because the cost asymmetry differs. If per-tenant plugin demand can exceed a fair share of pool capacity, then enforce per-tenant concurrency quotas, because global capacity without fairness is a noisy-neighbour incident waiting for a sale day.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.wasmtime.dev/security.html">Wasmtime documentation: Security</a></li>
+<li><a href="https://webassembly.github.io/spec/core/">WebAssembly Core Specification</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Capability-based permissions: narrow scopes, no ambient authority, short-lived tokens.</li>
@@ -582,7 +612,7 @@ egress: allowlisted hosts only; no ambient network, DNS, or metadata endpoint</c
 <li>Per-plugin observability and per-tenant quotas contain noisy neighbours.</li>
 </ul></article><nav class='pager'><a href='0271-rules-engines-and-policy-evaluation-at-scale.html'>&larr; Rules engines and policy evaluation at scale</a><a class='next' href='0273-etl-vs-elt-and-pipeline-architecture.html'>ETL vs ELT and pipeline architecture &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

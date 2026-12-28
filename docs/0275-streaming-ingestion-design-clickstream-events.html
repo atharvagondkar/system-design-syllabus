@@ -4,6 +4,9 @@
 <title>Streaming ingestion design (clickstream/events) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="streaming-ingestion-design-clickstream-events">Streaming ingestion design (clickstream/events)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 14 · Data engineering for systems &rsaquo; <span>Streaming ingestion design (clickstream/events)</span></nav><div class='page-meta'>14 · Data engineering for systems · 1,686 words · ~8 min read</div><article><h1 id="streaming-ingestion-design-clickstream-events">Streaming ingestion design (clickstream/events)</h1>
 <blockquote>14.1 Pipelines &amp; quality · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Streaming ingestion is the collector tier that receives high-volume events — clicks, impressions, app telemetry, IoT readings — validates and buffers them, and delivers them durably to a log such as Kafka/Kinesis for downstream processing. It is the front door of every analytics and ML system: design decisions here (schema validation, buffering, loss policy, partitioning key) determine data quality and cost everywhere downstream. The classic prompt: design clickstream ingestion for a product with tens of millions of daily users.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Clients are unreliable, networks drop, and traffic is spiky; downstream consumers want clean, ordered-enough, deduplicatable events. The collector's job is to absorb that mismatch: accept fast, acknowledge only what is durably buffered, shed or degrade gracefully under overload, and never let a malformed event poison the stream. Think of it as a shock absorber between chaotic producers and orderly consumers.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Clients: SDK buffer] --&gt; [Collector] --&gt; [Kafka partitions] --&gt; [Consumers]
-   validate schema at edge; malformed -&gt; dead-letter topic</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">[Clients: SDK buffer]</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">[Collector]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">[Kafka partitions]</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">[Consumers]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">validate schema at edge; malformed</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">dead-letter topic</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Clients: SDK buffer] --&gt; [Collector] --&gt; [Kafka partitions] --&gt; [Consumers]
+   validate schema at edge; malformed -&gt; dead-letter topic</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Architecture: client SDK batches events (e.g., flush every 10 s or 50 events) and sends HTTPS to a load balancer; stateless collector services authenticate, validate against a schema registry, enrich minimally (server timestamp, geo from IP, user-agent parsing), and produce to Kafka partitioned by a key such as user_id or session_id to preserve per-user ordering. Kafka retention (days) decouples ingestion from processing; stream processors (Flink/Spark Streaming) or warehouse loaders consume at their own pace. Sizing maths:</p>
 <pre><code>events/day = DAU x events_per_user_day
@@ -574,6 +597,18 @@ partitions &gt;= peak EPS / per-partition throughput (~10-50k msg/s typical)</co
 <p><strong>Q: Traffic spikes 10x for an hour. What happens?</strong> A: Collectors autoscale, Kafka absorbs burst within retention, consumers lag but catch up; if ingress exceeds provisioned throughput, shed low-priority events first per policy.</p>
 <p><strong>Q: How do schemas evolve safely?</strong> A: Registry-enforced backward compatibility, additive changes, version field on every event, quarantine for violators with producer alerts.</p>
 <p><strong>Q: Cost levers?</strong> A: SDK batching and compression, sampling verbose debug events, tiered retention (hot Kafka days, object storage months), right-sized partitions.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Ingestion sizing is a chain of multiplications, and each link can be the binding constraint. Peak event rate \(\lambda_p\) times mean event size \(b\) gives ingress bandwidth; multiplied by replication factor \(r\) and retention \(D\) days, it gives storage; divided by per-partition throughput, it gives minimum partition count. But partitions also bound consumer parallelism, so partition count must satisfy both producer throughput and the maximum consumer group size, and increasing partitions later breaks key-based ordering for existing keys. Batching trades latency for efficiency: an SDK flushing every \(T\) seconds or \(n\) events adds average delay near \(T/2\) while cutting request rate by a factor of \(n\), and compression ratio improves with batch size because repeated field names compress across events.</p>
+<div class="math-display">\[\text{bandwidth}=\lambda_p b, \qquad \text{storage}=\lambda_{\text{avg}} b r D, \qquad \text{partitions} \geq \max\left(\frac{\lambda_p}{\text{per-partition rate}}, \text{consumer parallelism}\right)\]</div>
+<p>Deduplication has a state-size derivation that interview answers often skip. If duplicates can arrive within a retry window \(W\) and each event ID costs \(i\) bytes of dedupe state, the dedupe store holds roughly \(\lambda W i\) bytes; at high rates and multi-day windows this becomes a serious database in its own right, which is why dedupe is usually windowed, probabilistic with Bloom filters for the long tail, or pushed into the sink via upsert keys. Acknowledgement policy interacts with client buffering: an SDK that buffers on disk for \(H\) hours survives outages up to \(H\), but its buffer is finite, so the overflow policy — drop oldest, drop newest, or sample — decides which data a long outage destroys, and that choice should be explicit per event class.</p>
+<p><strong>Second hypothetical example.</strong> Suppose, hypothetically, a fitness app has 8 million daily users generating 140 events each, totalling 1.12 billion events per day, about 13,000 per second on average. Morning workout peaks reach five times average, roughly 65,000 events per second; at 350 bytes per event, peak ingress is about 23 MB/s, and daily raw volume is 392 GB, or about 1.2 TB per day stored at replication factor 3 before compression. Sensitivity check: if a new SDK release doubles mean event size to 700 bytes by embedding device metadata, bandwidth and storage double while event rate is unchanged, and collector CPU for validation roughly doubles too — payload discipline is capacity planning. If the peak factor instead rises to ten during a January fitness surge, partitions and collectors sized for five times average saturate even though daily volume barely changes, which is why peak factor, not daily totals, sizes the front door.</p>
+<p>Edge cases beyond the standard list include offline queues on devices flushing days of buffered events at once after a holiday, creating a replay storm whose event timestamps are old but arrival rate is a spike. Bot and emulator traffic can dominate a partition key if partitioning uses a low-cardinality field such as app version. A schema registry outage forces a fail-open versus fail-closed choice at collectors: rejecting everything loses real data, accepting everything poisons downstream, and caching last-known schemas is the usual middle path. Null or missing partition keys collapse many producers onto one partition. Consumer rebalances during deploys reprocess in-flight batches, so duplicates spike exactly when teams are watching dashboards. Dead-letter topics accumulate personal data from malformed events, inheriting retention and access-control obligations nobody planned for.</p>
+<p>Decision rules: if peak factor exceeds roughly five, then size collectors and partitions for peak and use client buffering plus load shedding for the excess, because average-based sizing fails on the best marketing day. If an event class feeds billing or safety, then acknowledge only after replicated durable write and give it a separate path, because analytics loss budgets must not subsidise it. If dedupe state \(\lambda W i\) exceeds what the sink can hold, then shorten the window and accept rare duplicates downstream, stating the bound. If event size is growing release over release, then enforce a payload budget in SDK review, because bytes multiply through bandwidth, storage, and validation CPU simultaneously.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+<li><a href="https://docs.aws.amazon.com/streams/latest/dev/introduction.html">Amazon Kinesis Data Streams Developer Guide</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Size it: EPS avg/peak, bytes/event, bandwidth, retention × replication, partition count.</li>
@@ -584,7 +619,7 @@ partitions &gt;= peak EPS / per-partition throughput (~10-50k msg/s typical)</co
 <li>SDK batching + compression + jittered retries protect the front door.</li>
 </ul></article><nav class='pager'><a href='0274-batch-pipeline-design-partitioning-idempotent-reruns.html'>&larr; Batch pipeline design: partitioning, idempotent reruns</a><a class='next' href='0276-data-quality-contracts-validation-anomaly-detection.html'>Data quality: contracts, validation, anomaly detection &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

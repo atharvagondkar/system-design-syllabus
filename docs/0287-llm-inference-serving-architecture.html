@@ -4,6 +4,9 @@
 <title>LLM inference serving architecture · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,19 +534,36 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="llm-inference-serving-architecture">LLM inference serving architecture</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 15 · AI/ML system design &rsaquo; <span>LLM inference serving architecture</span></nav><div class='page-meta'>15 · AI/ML system design · 1,706 words · ~9 min read</div><article><h1 id="llm-inference-serving-architecture">LLM inference serving architecture</h1>
 <blockquote>15.1 LLM inference serving · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>LLM inference serving is the system that turns prompts into generated tokens at scale: an API gateway handling auth, rate limits, and streaming; a router/scheduler assigning requests to GPU workers; and inference engines (vLLM, TensorRT-LLM, SGLang) running transformer forward passes with continuous batching and KV-cache management. Unlike classic web services, the scarce resource is GPU memory and memory bandwidth, requests have wildly variable cost (prompt length × output length), and latency decomposes into time-to-first-token (TTFT) and time-per-output-token (TPOT).</p>
 <h2 id="intuition">Intuition</h2>
 <p>A transformer generates one token per forward pass, re-reading all model weights each time. Serving is therefore a batching and memory game: pack many sequences into each forward pass so weight reads are amortised, and manage the KV cache — the per-sequence memory of past tokens — so long contexts do not evict everyone else. The architecture exists to keep GPUs saturated with useful tokens while honouring per-request latency SLOs.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Request] --&gt; [Gateway: auth, routing] --&gt; [Scheduler: batching]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Request]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Gateway: auth, routing]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Scheduler: batching]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[GPU engine: prefill + decode]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[Stream tokens back: SSE]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Request] --&gt; [Gateway: auth, routing] --&gt; [Scheduler: batching]
                                               |
                                               v
                                     [GPU engine: prefill + decode]
                                               |
-                                    [Stream tokens back: SSE]</code></pre>
+                                    [Stream tokens back: SSE]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Request lifecycle: gateway authenticates, meters tokens, applies rate limits; router picks a worker by load, model, and prefix-cache affinity; engine schedules prefill (processing the prompt, compute-bound) then decode steps (one token per sequence per step, memory-bandwidth-bound), streaming tokens back via SSE. Core quantities:</p>
 <pre><code>TTFT = queue wait + prefill time;  TPOT = decode step time per token
@@ -579,6 +599,18 @@ throughput ceiling (decode) ~= memory_bandwidth / weight_bytes x batch_size
 <p><strong>Q: One tenant floods the API. Controls?</strong> A: Token-based rate limits (TPM/RPM), per-tenant concurrency caps, priority queues with fairness, circuit breakers.</p>
 <p><strong>Q: Why is decode memory-bound but prefill compute-bound?</strong> A: Decode reads all weights per token for tiny matrix-vector work; prefill processes many prompt tokens in parallel matrix-matrix multiplies that saturate FLOPs.</p>
 <p><strong>Q: GPU failure mid-generation?</strong> A: Requests on that replica fail or restart elsewhere; streaming clients see interruption — retry policy and partial-output handling must be designed, not improvised.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The roofline model separates prefill from decode cleanly. A forward pass performs about \(2P\) FLOPs per token for \(P\) parameters. Decode processes one token per sequence, so arithmetic intensity is roughly \(2P\) FLOPs against \(P\) weight elements read from HBM — about 1 FLOP per byte at FP16 — far below the ridge point of modern GPUs, hence bandwidth-bound: step time is approximately weight bytes divided by HBM bandwidth, nearly independent of batch size until compute catches up. Prefill processes hundreds of prompt tokens per sequence in parallel, raising intensity by the prompt length and saturating FLOPs instead. KV cache sets the concurrency ceiling: memory left after weights, divided by KV bytes per token and sequence length, caps resident sequences, and that cap, not FLOPs, usually binds first for long contexts.</p>
+<div class="math-display">\[t_{\text{decode step}} \approx \frac{\text{weight bytes}}{\text{HBM bandwidth}}, \qquad B_{\max} \approx \frac{M_{\text{GPU}} - M_{\text{weights}} - M_{\text{overhead}}}{L \times b_{\text{KV/token}}}\]</div>
+<p>where \(L\) is sequence length and \(b_{\text{KV/token}}\) the per-token KV footprint. Quantisation moves both terms: FP8 weights halve the numerator of step time and free HBM for KV, while KV quantisation shrinks the denominator of \(B_{\max}\), so precision choices are capacity decisions as much as quality decisions. Prefix caching changes effective prefill work: a shared system prompt of \(s\) tokens reused across requests converts repeated prefill into a cache lookup, but only if routing sends those requests to replicas holding the prefix.</p>
+<p><strong>Second example (hypothetical).</strong> A 32B-parameter model served in FP8 occupies about 32 GB of weights on an 80 GB GPU, leaving roughly 44 GB for KV cache after overhead. Suppose the architecture's KV footprint is 0.20 MB per token in FP16; at sequence length 4,096 each resident sequence needs about 0.82 GB, so \(B_{\max} \approx 44 / 0.82 \approx 54\) sequences. Decode step time at 3 TB/s HBM is about \(32\,\text{GB} / 3\,\text{TB/s} \approx 10.7\) ms before overheads, giving a theoretical ceiling near \(54 / 0.0107 \approx 5{,}000\) output tokens per second if the batch stays full. Sensitivity check: doubling context to 8,192 tokens halves resident sequences to about 27 and roughly halves token throughput at the same step time, which is why long-context traffic must be priced and pooled separately; halving KV precision to FP8 doubles \(B_{\max}\) back to about 108 at the longer context, at some quality risk that must be measured, not assumed. If weights were FP16 instead of FP8, weight memory doubles to 64 GB, KV space collapses to about 12 GB, and \(B_{\max}\) falls below 15 — quantisation here is the difference between a viable replica and a demonstration.</p>
+<p>Edge cases beyond head-of-line blocking: prefix-cache timing side channels, where response latency reveals whether another tenant's prompt prefix was cached, a real concern for multi-tenant serving of sensitive prompts; speculative decoding acceptance rates collapsing on certain domains, so the draft model adds overhead exactly where traffic is hardest; KV memory fragmentation from variable sequence lengths, where free memory exists but not in usable blocks without paged allocation; tokenizer and detokenizer CPU cost becoming the bottleneck at high request rates with short prompts; client disconnects and streaming backpressure, where generation continues for an audience of nobody unless cancellation propagates into the scheduler; and LoRA adapter switching, where many adapters per replica fragment batching because sequences with different adapters cannot always share kernels efficiently.</p>
+<p>Decision rules: if context lengths vary by orders of magnitude, then pool or route by length class, because \(B_{\max}\) is set by the longest residents and short requests subsidise them. If TPOT SLO is tight, then cap batch below the throughput optimum, because step time is flat only until compute saturation, after which latency degrades for everyone. If system prompts are long and shared, then route for prefix-cache affinity and measure hit rate, because prefill saved is capacity returned. If demand is spiky and cold starts take minutes, then keep warm capacity for the predictable component and burst to managed APIs, because autoscaling cannot load tens of gigabytes instantly. If a tenant's prompts are sensitive, then disable cross-tenant prefix sharing for them, because latency side channels are a confidentiality leak, not a performance feature.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2309.06180">Kwon et al. — Efficient memory management for large language model serving with PagedAttention (vLLM)</a></li>
+<li><a href="https://docs.vllm.ai/en/latest/">vLLM documentation — serving and scheduling</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Latency = queue + prefill (TTFT) + output_tokens × TPOT; SLO both parts.</li>
@@ -589,7 +621,7 @@ throughput ceiling (decode) ~= memory_bandwidth / weight_bytes x batch_size
 <li>Meter and limit by tokens, not requests; enforce max output and cancellation.</li>
 </ul></article><nav class='pager'><a href='0286-experimentation-data-pipelines-and-metric-computation.html'>&larr; Experimentation data pipelines and metric computation</a><a class='next' href='0288-continuous-batching-and-iteration-level-scheduling.html'>Continuous batching and iteration-level scheduling &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

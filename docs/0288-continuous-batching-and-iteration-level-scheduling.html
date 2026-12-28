@@ -4,6 +4,9 @@
 <title>Continuous batching and iteration-level scheduling · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,23 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="continuous-batching-and-iteration-level-scheduling">Continuous batching and iteration-level scheduling</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 15 · AI/ML system design &rsaquo; <span>Continuous batching and iteration-level scheduling</span></nav><div class='page-meta'>15 · AI/ML system design · 1,684 words · ~8 min read</div><article><h1 id="continuous-batching-and-iteration-level-scheduling">Continuous batching and iteration-level scheduling</h1>
 <blockquote>15.1 LLM inference serving · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Continuous batching (iteration-level scheduling, from the Orca paper, productised by vLLM/TensorRT-LLM) schedules LLM generation at the granularity of a single decode iteration rather than a whole request: at each step, finished sequences leave the batch and waiting sequences join, so the GPU never idles waiting for the longest request in a static batch. It is the single most important throughput technique in modern LLM serving.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Static batching groups requests and runs them to completion together; a batch of 32 where most finish in 50 tokens but one needs 1,000 wastes most slots padding for 950 steps. Continuous batching treats the batch as a flowing river: every iteration is a scheduling decision, sequences enter and exit constantly, and utilisation stays high despite wildly variable output lengths.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Static batch:    [seq A][seq B....][seq C..]  pad to max length, waste
-Continuous:      [step][step][step] admit/finish sequences each iteration</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Static batch: [seq A][seq B....][seq C..] pad to max length, waste</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Continuous: [step][step][step] admit/finish sequences each iteration</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Static batch:    [seq A][seq B....][seq C..]  pad to max length, waste
+Continuous:      [step][step][step] admit/finish sequences each iteration</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>The engine loop runs at decode-step frequency (every ~10–50 ms): select a set of sequences whose next token will be computed this iteration, respecting token budget (max sequences, max total tokens including prefill chunks), KV-cache capacity, and priority/fairness policy. New arrivals need prefill before joining decode; <strong>chunked prefill</strong> (Sarathi-style) splits long prompts into pieces mixed with decode steps so prefill does not stall ongoing generation. Scheduling policy variants: FCFS, shortest-remaining-first approximations, SLO-aware prioritisation (deadline per token), and preemption — evicting a sequence's KV cache (recompute or swap to CPU) when memory runs out, resuming later.</p>
 <pre><code>static batch utilisation ~= mean_output_len / max_output_len in batch
@@ -576,6 +587,18 @@ step time grows sublinearly with batch size until compute saturation:
 <p><strong>Q: Scheduling for mixed SLO tiers?</strong> A: Separate replica pools per tier for isolation, or priority queues with reserved batch share; measure TTFT/TPOT per tier.</p>
 <h2 id="operational-notes">Operational notes</h2>
 <p>In production, scheduler tuning is empirical: sweep maximum batch tokens and maximum sequences against recorded traffic shapes, plot TTFT and TPOT percentiles against throughput, and pick the knee of the curve rather than the throughput peak. Re-tune whenever model, quantisation, or traffic mix changes, because the optimal operating point moves with all three. Expose scheduler queue time separately from execution time in metrics, otherwise admission delays masquerade as slow generation.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Model decode step time as \(t(B) = a + bB\) for batch size \(B\): the fixed term \(a\) is weight-read time from HBM, and \(bB\) captures compute and KV-attention work growing with resident sequences. Throughput is \(B / t(B)\), rising with \(B\) but saturating toward \(1/b\), while TPOT for each sequence is \(t(B)\) itself, degrading linearly. The scheduler's real decision is where on this curve to sit, and the knee — where marginal throughput per unit of added TPOT collapses — is the rational operating point for latency-sensitive traffic. Continuous batching's gain over static batching is governed by output-length variance: static utilisation is \(\mathbb{E}[L] / \mathbb{E}[\max L]\) over the batch, and for heavy-tailed lengths the expected maximum grows with batch size, so larger static batches waste proportionally more, exactly where throughput was supposed to come from.</p>
+<div class="math-display">\[\text{throughput}(B) = \frac{B}{a + bB}, \qquad \text{TPOT}(B) = a + bB, \qquad \text{static utilisation} \approx \frac{\mathbb{E}[L]}{\mathbb{E}[\max_{i \le B} L_i]}\]</div>
+<p>Admission control is a memory constraint disguised as a scheduling policy. Each admitted sequence will grow its KV cache by one token per step, so admitting \(B\) sequences commits the engine to \(B\) tokens of KV growth per iteration plus their existing lengths; admitting based on current free memory without reserving growth headroom guarantees preemption later, and preemption by recompute wastes all prefill and decode work already done for that sequence.</p>
+<p><strong>Second example (hypothetical).</strong> An engine runs with a per-iteration token budget of 8,192 and typically holds 96 decoding sequences with step time 28 ms, yielding about \(96 / 0.028 \approx 3{,}430\) output tokens per second and TPOT of 28 ms. Chunked prefill admits new prompts in 512-token chunks mixed into iterations, so a 4,096-token prompt needs eight iterations to enter, adding bounded interference instead of one 4,096-token stall. Using \(t(B) = a + bB\) fitted hypothetically at \(a = 18\) ms and \(b = 0.104\) ms, doubling resident sequences to 192 raises step time to about 38 ms and throughput to roughly 5,050 tokens per second — 47% more throughput for 36% worse TPOT. Sensitivity check: if the TPOT SLO is 30 ms, the batch cap is about \((30-18)/0.104 \approx 115\) sequences regardless of KV space; halving \(b\) through kernel or quantisation improvements moves the knee out, allowing about 230 sequences at the same SLO. If output lengths double on average while arrival rate holds, resident sequences and KV pressure double by Little's law, so admission must tighten or preemption absorbs the difference wastefully.</p>
+<p>Edge cases beyond preemption thrash: waiting-queue head-of-line blocking, where one very long prompt at the front prevents short requests behind it from being admitted under strict FCFS; priority inversion, where low-priority prefill chunks consume token budget needed by high-priority decode steps unless budget is reserved; cancellation arriving mid-iteration, leaving partially computed state that must be discarded cleanly; beam search and parallel sampling, where sibling sequences finish together and free or consume KV in correlated bursts; structured-output grammars whose per-step CPU constraint checking becomes the iteration bottleneck while the GPU waits; and fairness measured per request rather than per token, letting tenants with long generations extract far more GPU time per admitted request.</p>
+<p>Decision rules: if TPOT has a hard SLO, then derive the batch cap from \(t(B)\) at that SLO and enforce it in the scheduler, because KV capacity alone will over-admit. If prefill prompts are long relative to decode steps, then use chunked prefill with a reserved decode share of token budget, because unbounded prefill converts TTFT work into TPOT damage. If preemption rate is nonzero in steady state, then tighten admission with growth headroom, because recompute waste exceeds the throughput the extra admissions bought. If traffic mixes latency tiers, then separate pools or reserve batch share per tier, because a single queue lets batch workloads tax interactive latency. If output-length variance is low, then continuous batching gains little and simpler scheduling may suffice, because its advantage is precisely variance absorption.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.usenix.org/conference/osdi22/presentation/yu">Yu et al. — Orca: a distributed serving system for Transformer-based generative models</a></li>
+<li><a href="https://nvidia.github.io/TensorRT-LLM/">NVIDIA TensorRT-LLM documentation — in-flight batching</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Schedule per iteration, not per request: sequences join/leave every decode step.</li>
@@ -586,7 +609,7 @@ step time grows sublinearly with batch size until compute saturation:
 <li>Fairness: per-tenant caps, ageing against starvation.</li>
 </ul></article><nav class='pager'><a href='0287-llm-inference-serving-architecture.html'>&larr; LLM inference serving architecture</a><a class='next' href='0289-kv-cache-management-and-pagedattention.html'>KV cache management and PagedAttention &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

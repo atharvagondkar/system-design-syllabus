@@ -4,6 +4,9 @@
 <title>Real-time analytics serving (OLAP engines) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="real-time-analytics-serving-olap-engines">Real-time analytics serving (OLAP engines)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 14 · Data engineering for systems &rsaquo; <span>Real-time analytics serving (OLAP engines)</span></nav><div class='page-meta'>14 · Data engineering for systems · 1,683 words · ~8 min read</div><article><h1 id="real-time-analytics-serving-olap-engines">Real-time analytics serving (OLAP engines)</h1>
 <blockquote>14.2 Serving data &amp; ML features · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Real-time OLAP engines — Apache Druid, Apache Pinot, ClickHouse, Rockset-style systems — serve analytical queries (filter, group-by, aggregate over billions of rows) with sub-second latency on data that arrived seconds ago. They combine columnar storage, aggressive indexing and pre-aggregation, segment-based storage, and scatter-gather query execution. This is the serving layer behind user-facing analytics dashboards, observability explorers, and operational metrics products.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A warehouse optimises for complex queries over huge history in seconds-to-minutes; an OLAP serving engine optimises for simple-shaped queries (few dimensions, aggregations, recent time ranges) at high concurrency in milliseconds. The intuition: constrain the query shape, index everything relevant, keep hot data in memory-mapped columnar segments, and parallelise across shards so no single machine scans much.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Event stream] --&gt; [OLAP segments: columnar] --&gt; [Real-time queries]
-        pre-aggregation + sketches; exact heavy queries to warehouse</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Event stream]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[OLAP segments: columnar]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Real-time queries]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">pre-aggregation + sketches; exact heavy queries to warehouse</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Event stream] --&gt; [OLAP segments: columnar] --&gt; [Real-time queries]
+        pre-aggregation + sketches; exact heavy queries to warehouse</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Ingestion consumes Kafka streams and/or batch loads into <strong>segments</strong>: immutable columnar chunks covering a time interval (hour/day) and shard. Within a segment, columns are dictionary-encoded and compressed; bitmap/inverted indexes on dimension columns let filters skip most rows; numeric columns support fast vectorised aggregation. Druid and Pinot roll up at ingestion (pre-aggregating rows sharing dimension values), trading raw fidelity for size; ClickHouse keeps row-level detail with sparse primary indexes and materialised views. Queries scatter to segment holders (historicals/brokers), each returns partial aggregates, broker merges:</p>
 <pre><code>query latency ~= max over shards(segment scan) + merge; tail = slowest shard
@@ -575,6 +592,18 @@ freshness: stream ingestion visible in seconds; segment handoff to deep storage<
 <p><strong>Q: Multi-tenancy isolation?</strong> A: Tenant as partition/filter dimension, per-tenant quotas, optionally dedicated segments/nodes for whale tenants.</p>
 <h2 id="operational-notes">Operational notes</h2>
 <p>Operationally, ingestion lag, segment count, query latency by tenant, and cache hit rate belong on one dashboard, because a freshness complaint and a latency complaint often share a root cause in compaction backlog or an overloaded historical node. Capacity reviews should track bytes ingested per day after rollup, not raw event volume, since retention multiplied by replication is what the fleet must actually hold; growth in dimension cardinality shows up there before it shows up as an outage.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Scatter-gather latency is a maximum, not an average, and maxima have unforgiving statistics. If a query fans out to \(S\) shards and each shard independently has probability \(q\) of being slow — a compaction pause, a noisy neighbour, a cold segment — the probability the query hits at least one slow shard is \(1 - (1-q)^S\), which grows toward certainty as fan-out rises even when individual shards look reliable. Scan cost per shard is bytes actually read after pruning divided by effective bandwidth, so the pruning ratio, the fraction of stored bytes a query touches, is the true capacity variable: fleet CPU is roughly query rate multiplied by rows scanned per query, not rows stored.</p>
+<div class="math-display">\[P(\text{at least one slow shard}) = 1 - (1-q)^S, \qquad \text{CPU demand} \approx \lambda_q \times \text{rows scanned per query}\]</div>
+<p>Segment sizing trades the same quantities against each other. Small segments make ingestion and handoff nimble but multiply per-segment overhead — dictionary lookups, index probes, merge work — by segment count on every query. Large segments amortise overhead and compress better but make compaction rewrites and late-data corrections expensive, and a single hot segment cannot be split across nodes to share load. The optimum sits where per-query segment overhead is a small fraction of scan time while compaction still finishes inside the freshness budget.</p>
+<p><strong>Second example (hypothetical).</strong> An observability product ingests 2 billion events per day and serves 800 dashboard queries per second at peak, each fanning out to 48 shards. If each shard has a 0.1% chance of a slow response on a given query, \(1 - 0.999^{48} \approx 4.7\%\) of queries hit a straggler, so p95 latency is set by straggler behaviour, not median shard speed. Suppose pruning leaves 2 million rows scanned per query; CPU demand is \(800 \times 2 \times 10^6 = 1.6\) billion row-scans per second, and at a hypothetical 50 million rows per core-second that is about 32 cores of pure scan before merge and overhead. Sensitivity check: doubling shards to 96 to halve per-shard scan raises straggler probability to about 9.2%, so p95 can worsen while median improves; halving rows scanned via a better rollup or tenant index halves CPU demand outright, which is why pruning work usually beats adding nodes. If \(q\) doubles during compaction windows, straggler-hit queries approach 9% at the original fan-out, arguing for compaction throttling during peak query hours.</p>
+<p>Edge cases beyond segment explosion: a single whale tenant whose segments are hot enough to saturate one node while the fleet idles, needing tenant-aware placement rather than uniform hashing; dictionary encoding collapsing when a dimension's cardinality explodes, so the column silently stops compressing and scan cost jumps; approximate top-k merging, where each shard returns its local top results and the global winner, ranked eleventh everywhere, is dropped; query cancellation that stops the broker waiting but leaves shards scanning, so timed-out queries keep consuming the fleet; replica divergence where a query reads a segment version that has not yet received a correction, returning pre-restatement numbers nondeterministically; and ingestion backpressure during traffic spikes, where freshness lag and query load peak together because both are driven by the same incident.</p>
+<p>Decision rules: if p95 is straggler-dominated, then reduce fan-out, replicate hot segments, or set deadlines with partial results, because adding shards worsens the maximum. If rows scanned per query is the CPU driver, then invest in rollups, indexes, and mandatory filters before fleet size, because pruning divides demand while nodes only add supply. If corrections and erasures are frequent, then favour upsert-capable engines or tenant-partitioned segments, because immutable segment rewrites price every correction at segment size. If one tenant dominates load, then isolate it onto dedicated nodes or segments, because uniform placement converts its popularity into everyone's tail latency. If query shapes are unbounded ad-hoc SQL, then route them to a warehouse, because OLAP serving engines earn their speed from constrained shapes.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://druid.apache.org/docs/latest/design/architecture/">Apache Druid documentation — architecture and segment design</a></li>
+<li><a href="https://docs.pinot.apache.org/basics/architecture">Apache Pinot documentation — architecture</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Columnar segments + bitmap indexes + rollup + scatter-gather = sub-second aggregates.</li>
@@ -585,7 +614,7 @@ freshness: stream ingestion visible in seconds; segment handoff to deep storage<
 <li>Freshness in seconds via Kafka ingestion; show data-as-of to users.</li>
 </ul></article><nav class='pager'><a href='0281-pre-aggregation-and-rollup-design.html'>&larr; Pre-aggregation and rollup design</a><a class='next' href='0283-reverse-etl-and-operational-data-activation.html'>Reverse ETL and operational data activation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

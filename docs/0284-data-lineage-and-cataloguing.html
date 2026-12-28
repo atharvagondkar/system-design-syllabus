@@ -4,6 +4,9 @@
 <title>Data lineage and cataloguing · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="data-lineage-and-cataloguing">Data lineage and cataloguing</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 14 · Data engineering for systems &rsaquo; <span>Data lineage and cataloguing</span></nav><div class='page-meta'>14 · Data engineering for systems · 1,624 words · ~8 min read</div><article><h1 id="data-lineage-and-cataloguing">Data lineage and cataloguing</h1>
 <blockquote>14.2 Serving data &amp; ML features · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A data catalogue is the searchable inventory of datasets — what exists, who owns it, what it means, how fresh and trustworthy it is. Data lineage is the graph of dependencies between datasets, pipelines, dashboards, and models: which inputs produced this table, and what breaks downstream if it changes. Together they answer the two questions that dominate data-team life: "can I trust and use this data?" and "what will this change break?"</p>
 <h2 id="intuition">Intuition</h2>
 <p>As datasets multiply into thousands, tribal knowledge collapses: nobody knows which of five <code>revenue</code> tables is canonical, or whether dropping a column breaks a board dashboard. Catalogue plus lineage is the map and the wiring diagram. The intuition is the same as code search and dependency graphs for software — applied to data assets whose consumers are often invisible.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Tables/pipelines] --&gt; [Lineage graph: upstream -&gt; downstream]
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Tables/pipelines]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Lineage graph: upstream</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">downstream]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Catalog: owner, schema, freshness, PII tags]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Tables/pipelines] --&gt; [Lineage graph: upstream -&gt; downstream]
                               |
                               v
-                    [Catalog: owner, schema, freshness, PII tags]</code></pre>
+                    [Catalog: owner, schema, freshness, PII tags]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Lineage is captured at three granularities: <strong>table-level</strong> (job A reads X, writes Y), <strong>column-level</strong> (Y.revenue derives from X.amount × X.fx_rate), and <strong>record/run-level</strong> (this partition came from that source snapshot). Capture mechanisms: SQL parsing of transformation code, orchestrator metadata (Airflow/Dagster asset graphs), warehouse query logs, and open standards (OpenLineage events emitted by jobs, Marquez/DataHub/Atlan as backends). Catalogue metadata combines technical facts (schema, partitions, freshness, quality scores) with human context (owner, description, glossary terms, sensitivity classification, SLA).</p>
 <pre><code>impact analysis = downstream transitive closure of changed node
@@ -575,6 +592,18 @@ trust score inputs: owner present, tests passing, freshness, usage, documentatio
 <p><strong>Q: Catalogue adoption problem — why would analysts use it?</strong> A: Make it the fastest path to trusted data: search quality, certified badges, freshness/quality visible, query snippets; mandate only for certification, not discovery.</p>
 <p><strong>Q: PII compliance use case?</strong> A: Column lineage from source PII fields through transforms to exports; erasure and access-review workflows traverse the graph.</p>
 <p><strong>Q: Build vs buy?</strong> A: Open-source DataHub/Marquez plus OpenLineage covers most; buy when governance workflow and support outweigh licence cost.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Lineage is a directed graph, and its two headline operations have opposite cost shapes. Impact analysis is a transitive closure: with average out-degree \(d\), the downstream set within depth \(h\) grows like \(d^h\) until it saturates the graph, so a change near a popular source table can implicate a large fraction of the estate within a few hops. Coverage is the dual problem: if each edge is captured with probability \(c\), a path of length \(h\) is fully captured with probability \(c^h\), so even 95% edge coverage leaves a five-hop path intact only about 77% of the time. Apparent completeness at the edge level therefore overstates end-to-end traceability, and the honest metric is path coverage for the assets that matter.</p>
+<div class="math-display">\[|\text{downstream within } h| \lesssim \frac{d^{h+1}-1}{d-1}, \qquad P(\text{path of length } h \text{ fully captured}) = c^{h}\]</div>
+<p>Column-level lineage changes the effective out-degree: a table with 80 columns feeding 20 models may have only three models reading the one column being changed, so column precision prunes the closure by an order of magnitude and converts an alert everyone ignores into a list someone acts on. The cost is capture complexity — parsing SQL semantics, tracking column references through views, CTEs, and star expansions — which is why table-level capture is the floor and column-level is earned where change frequency or PII risk justifies it.</p>
+<p><strong>Second example (hypothetical).</strong> An estate has 8,000 tables with average out-degree 3.2. A change to a core customer table reaches at most about \(3.2 + 3.2^2 + 3.2^3 + 3.2^4 \approx 151\) assets within four hops before overlap trims it — a large but reviewable blast radius at table level. If only 6% of those assets actually read the changed column, column-level analysis cuts the review list to about 9 owners. Capture coverage is 92% of edges; a five-hop PII trace is then complete with probability \(0.92^5 \approx 66\%\), meaning a third of such traces have a silent gap. Sensitivity check: doubling average out-degree to 6.4, as happens when a shared dimension table gains consumers, pushes four-hop reach toward roughly 1,800 assets and makes table-level alerts unusable, while column-level lists grow far more slowly; halving coverage gaps — raising \(c\) from 92% to 96% — lifts five-hop path completeness from 66% to about 82%, a bigger trust gain than any catalogue UI improvement, because the graph's value is bounded by its missing edges.</p>
+<p>Edge cases beyond stale capture: dynamically generated SQL and temporary tables that break static parsing, leaving gaps exactly in complex pipelines; view-on-view chains where column lineage must expand through layers and star selects obscure which columns flow; notebooks and ad-hoc jobs writing production tables outside orchestration, creating shadow lineage no parser sees; renames that sever identity, so the graph treats the renamed table as new and orphanages its history unless stable asset IDs survive renames; ML features and prompt templates as downstream consumers that lineage tools built for tables do not model; sensitivity tags inferred by classifiers with false negatives, where an untagged PII column propagates without its warning label; and ownership metadata that names a departed employee, making the catalogue confidently wrong about who to page.</p>
+<p>Decision rules: if change alerts are being ignored, then invest in column-level precision before more capture breadth, because alert fatigue, not coverage, is the binding constraint. If PII or regulatory tracing is the use case, then measure path coverage \(c^h\) for critical assets and close gaps on those paths first, because average edge coverage hides broken traces. If a dataset is certified, then require owner, freshness SLA, and quality checks as catalogue fields enforced in CI, because a badge without enforcement decays into decoration. If shadow writes exist, then govern write access so production tables can only be written by instrumented jobs, because lineage cannot capture what the platform allows to bypass it. If the estate is small and stable, then orchestrator metadata plus SQL parsing suffices, because platform cost should scale with graph size and change rate.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://openlineage.io/docs/">OpenLineage documentation — lineage event standard</a></li>
+<li><a href="https://docs.datahub.com/docs/features">DataHub documentation — metadata platform features</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Catalogue = inventory + ownership + trust signals; lineage = dependency graph.</li>
@@ -585,7 +614,7 @@ trust score inputs: owner present, tests passing, freshness, usage, documentatio
 <li>Certified tier: owner, SLA, tests, documentation — everything else is exploratory.</li>
 </ul></article><nav class='pager'><a href='0283-reverse-etl-and-operational-data-activation.html'>&larr; Reverse ETL and operational data activation</a><a class='next' href='0285-privacy-preserving-analytics-aggregation-thresholds-differential-privacy-intuiti.html'>Privacy-preserving analytics: aggregation thresholds, differential privacy intuition &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

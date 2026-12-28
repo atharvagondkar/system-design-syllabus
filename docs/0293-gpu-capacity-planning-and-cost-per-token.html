@@ -4,6 +4,9 @@
 <title>GPU capacity planning and cost per token · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="gpu-capacity-planning-and-cost-per-token">GPU capacity planning and cost per token</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 15 · AI/ML system design &rsaquo; <span>GPU capacity planning and cost per token</span></nav><div class='page-meta'>15 · AI/ML system design · 1,669 words · ~8 min read</div><article><h1 id="gpu-capacity-planning-and-cost-per-token">GPU capacity planning and cost per token</h1>
 <blockquote>15.1 LLM inference serving · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>GPU capacity planning for LLM serving translates demand — requests, prompt tokens, output tokens, latency SLOs — into a GPU fleet size and shape, and cost per token translates that fleet back into unit economics for pricing and routing decisions. It is where inference architecture meets the P&amp;L: tokens per second per GPU at a stated latency SLO is the fundamental productivity metric, and utilisation over time decides whether self-hosting beats API pricing.</p>
 <h2 id="intuition">Intuition</h2>
 <p>GPUs are expensive, scarce, and billed by the hour whether busy or idle; tokens are what customers value. The intuition is factory economics: fixed-cost machines, variable demand, throughput per machine constrained by latency promises. Every architectural choice — quantisation, batching, routing, caching — ultimately prices out as cost per million tokens at SLO.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Demand: req/s x tokens] --&gt; [GPUs = demand / tokens-per-GPU-at-SLO]
-        x headroom 1.3-2x  --&gt;  [Cost per 1M tokens]</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Demand: req/s x tokens]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[GPUs = demand / tokens-per-GPU-at-SLO]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">x headroom 1.3-2x</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">[Cost per 1M tokens]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Demand: req/s x tokens] --&gt; [GPUs = demand / tokens-per-GPU-at-SLO]
+        x headroom 1.3-2x  --&gt;  [Cost per 1M tokens]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Build the model bottom-up. Demand: request rate λ, prompt tokens P, output tokens O (distributions, not just means). Supply per GPU: prefill tokens/s and decode tokens/s measured at your SLO (TPOT/TTFT targets), because throughput without latency constraint is meaningless — batching harder always raises tokens/s while wrecking TPOT.</p>
 <pre><code>decode GPUs &gt;= lambda x O / decode_tokens_per_s_per_GPU_at_SLO
@@ -578,6 +595,18 @@ utilisation = busy token capacity used / provisioned; idle fleet still bills</co
 <p><strong>Q: Pricing a token API from cost model?</strong> A: Cost per token by model/tier at target utilisation, margin, abuse/rate-limit assumptions, batch discount reflecting valley-filling value.</p>
 <h2 id="operational-notes">Operational notes</h2>
 <p>Forecasting should separate committed demand from speculative growth: reserve capacity for the committed base, cover growth with on-demand or provider overflow, and revisit monthly as utilisation data arrives. Token-length distributions per feature belong in the forecast model, since a prompt-template change adding five hundred tokens to every request is a capacity event indistinguishable from traffic growth. Finance, product, and platform should review cost per successful task, not only cost per token, to avoid optimising cheap failures.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Capacity planning is queueing theory wearing a finance hat. Model a replica pool as servers with utilisation \(\rho\); Kingman's approximation says mean queue wait scales as \(\frac{\rho}{1-\rho}\) times a variability term depending on arrival and service-time variance. The nonlinearity is the point: moving from \(\rho = 0.5\) to \(0.8\) multiplies the waiting factor from 1 to 4, and from 0.8 to 0.95 multiplies it again by about 4.75, so the last slice of utilisation is bought with disproportionate latency. LLM service times are unusually variable because output length varies by orders of magnitude, inflating the variability term beyond classic web services. Fleet size therefore follows from a target \(\rho\) at peak, not from average load:</p>
+<div class="math-display">\[G = \frac{\lambda \cdot E[O]}{r_{\mathrm{GPU}} \cdot \rho_{\mathrm{target}}}, \qquad C_{\mathrm{1M}} = \frac{G \cdot p_{\mathrm{hour}}}{\lambda \cdot E[O] \cdot 3600 / 10^{6}}\]</div>
+<p>where \(\lambda\) is request rate, \(E[O]\) mean output tokens, \(r_{\mathrm{GPU}}\) decode tokens per second per GPU at SLO, and \(p_{\mathrm{hour}}\) the fully loaded GPU-hour price. Note what cancels: cost per token depends on \(p_{\mathrm{hour}}/(r_{\mathrm{GPU}} \rho_{\mathrm{effective}})\), so a GPU twice as fast at twice the price is no cheaper, and raising effective utilisation through batch-tier valley filling is mathematically identical to a faster GPU. This is why procurement, scheduling, and architecture are one equation, and why quoting tokens per second without the \(\rho\) at which latency held is meaningless.</p>
+<p>Second quantified example (hypothetical): a legal-document assistant at 120 requests/s peak, mean prompt 9,000 tokens, mean output 700 tokens. Decode demand is 84,000 tokens/s; at a hypothetical 1,400 tokens/s per GPU at TPOT SLO and \(\rho_{\mathrm{target}} = 0.65\), decode needs about 92 GPUs. Prefill demand is 1.08M tokens/s; at 16,000 tokens/s per GPU and the same utilisation target, about 104 GPUs — prefill, not decode, sizes this fleet, the opposite of chat workloads. At a hypothetical $3.10 per GPU-hour fully loaded, peak fleet of roughly 196 GPUs (disaggregated) costs about $608/hour; if diurnal average utilisation of provisioned capacity is 38%, effective cost is near $608 / (84{,}000 \times 3600 \times 0.38 / 10^{6}) \approx $5.29$ per million output tokens before platform overhead. Sensitivity check: if prompt length halves through better retrieval trimming, prefill GPUs fall to about 52 and cost per million drops by roughly a quarter; if output length doubles instead, decode doubles and cost per token stays similar but total spend doubles — a distinction finance reviews often blur. If average utilisation rises to 60% via overnight batch summarisation, cost per million falls to about $3.35 with no new hardware.</p>
+<p>Edge cases beyond the usual list: token-length distributions are heavy-tailed, so a small fraction of 100k-context requests can consume KV memory and prefill capacity far beyond their request share; capacity models need length-bucketed demand, not means. Model upgrades change \(r_{\mathrm{GPU}}\) and tokeniser fertility simultaneously, invalidating last quarter's cost per token in both directions. Reserved capacity creates stranded-cost risk when a better model makes the reserved GPU generation uncompetitive mid-commitment. Multi-region redundancy multiplies fleet for availability while utilisation accounting often pretends it is productive capacity. Finally, retries and agent loops multiply effective \(\lambda\) invisibly: one user task spawning twelve model calls breaks forecasts built on user requests.</p>
+<p>Decision rules: if peak-to-average ratio exceeds about 3:1, then buy elasticity (autoscaling, spot, API overflow) rather than peak-sized reserved fleet, because idle hours dominate unit cost. If prefill sizes the fleet, then invest in prefix caching and prompt trimming before more GPUs, because prompt tokens are the binding input. If \(\rho\) at peak must exceed 0.8 to meet budget, then relax SLO, add a batch tier, or shed load explicitly, because queueing delay will otherwise make the decision chaotically. If a faster GPU generation offers proportional price, then evaluate it on KV capacity and latency, not cost per token, because the throughput term cancels. If utilisation is below the break-even against managed API pricing for two consecutive months, then shift marginal traffic to the API and shrink reservations, because self-hosting economics are utilisation economics.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://sre.google/sre-book/introduction/">Google SRE Book: Introduction — demand forecasting and capacity planning</a></li>
+<li><a href="https://sre.google/sre-book/addressing-cascading-failures/">Google SRE Book: Addressing Cascading Failures</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Tokens/s/GPU at SLO is the unit of productivity; latency-free benchmarks mislead.</li>
@@ -588,7 +617,7 @@ utilisation = busy token capacity used / provisioned; idle fleet still bills</co
 <li>Present sensitivity to utilisation and token-length distributions.</li>
 </ul></article><nav class='pager'><a href='0292-quantisation-and-model-compression-serving-trade-offs.html'>&larr; Quantisation and model compression serving trade-offs</a><a class='next' href='0294-model-routing-and-cascading-small-to-large.html'>Model routing and cascading (small-to-large) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#operational-notes'>Operational notes</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

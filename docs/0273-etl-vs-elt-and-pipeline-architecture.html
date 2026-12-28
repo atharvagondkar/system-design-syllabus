@@ -4,6 +4,9 @@
 <title>ETL vs ELT and pipeline architecture · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,36 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="etl-vs-elt-and-pipeline-architecture">ETL vs ELT and pipeline architecture</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 14 · Data engineering for systems &rsaquo; <span>ETL vs ELT and pipeline architecture</span></nav><div class='page-meta'>14 · Data engineering for systems · 1,649 words · ~8 min read</div><article><h1 id="etl-vs-elt-and-pipeline-architecture">ETL vs ELT and pipeline architecture</h1>
 <blockquote>14.1 Pipelines &amp; quality · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>ETL (Extract, Transform, Load) transforms data in a processing layer before loading it into the analytical store; ELT (Extract, Load, Transform) loads raw data first and transforms it inside the warehouse/lakehouse using its own compute. Modern practice is usually a lakehouse hybrid: land immutable raw data in object storage (bronze), clean and conform it (silver), and publish business-ready aggregates (gold) — the medallion architecture. The choice is about where transformation compute lives, how much raw history you retain, and how easily you can reprocess when logic or schemas change.</p>
 <h2 id="intuition">Intuition</h2>
 <p>ETL made sense when warehouse storage and compute were scarce and expensive: clean before you load, store only what you need. Cheap object storage and elastic warehouse compute flipped the economics — raw data is now an asset, because every future question, bug fix, and schema change is easier if you can replay from source. ELT's intuition: never throw away information you cannot recreate; transform late, transform repeatedly, keep receipts.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>ETL: [Source] --&gt; [Transform] --&gt; [Warehouse]
-ELT: [Source] --&gt; [Raw lake] --&gt; [Transform in warehouse]  (keep raw)</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 162" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">ETL: [Source]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Transform]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Warehouse]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="103" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="128" text-anchor="middle">ELT: [Source]</text>
+<line class="dg-arrow" x1="258" y1="123" x2="306" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="103" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="128" text-anchor="middle">[Raw lake]</text>
+<line class="dg-arrow" x1="554" y1="123" x2="602" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="119" text-anchor="middle">[Transform in warehouse] (keep</text>
+<text class="dg-text" x="726" y="136" text-anchor="middle">raw)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>ETL: [Source] --&gt; [Transform] --&gt; [Warehouse]
+ELT: [Source] --&gt; [Raw lake] --&gt; [Transform in warehouse]  (keep raw)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>A pipeline architecture has four concerns regardless of acronym. <strong>Ingestion</strong>: batch extracts, change-data-capture (CDC) streams, or event streaming into a landing zone with source metadata (extract time, source system, batch ID). <strong>Storage layers</strong>: bronze (raw, append-only, as-received), silver (deduplicated, typed, conformed entities), gold (aggregates, marts, feature tables). <strong>Transformation</strong>: SQL models (dbt-style, versioned, tested) or Spark/Flink jobs, scheduled by an orchestrator (Airflow/Dagster) with dependency graphs. <strong>Serving</strong>: BI, reverse ETL, ML features. Key design quantities:</p>
 <pre><code>storage cost: raw retention 1 TB/day x 365 x ~$0.023/GB-month (S3-class)
@@ -574,6 +598,18 @@ freshness SLA: end-to-end latency = ingest lag + transform duration + publish</c
 <p><strong>Q: Batch vs streaming into this architecture?</strong> A: Same layers; streaming lands micro-batches into bronze continuously, silver/gold refresh incrementally. Choose by freshness SLA, not fashion.</p>
 <p><strong>Q: Who owns quality?</strong> A: Producers own contracts at ingestion, platform owns pipeline reliability, model owners own tests on silver/gold — with lineage connecting them.</p>
 <p><strong>Q: Cost control levers?</strong> A: Partitioning and clustering to prune scans, incremental models instead of full rebuilds, storage tiering for old bronze, warehouse auto-suspend and query quotas.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The ETL-versus-ELT choice can be priced. Let raw data arrive at \(V\) bytes per day, compress to a fraction \(\gamma\) in columnar form, and be retained for \(D\) days at storage price \(p_s\) per byte-month. Bronze storage then costs about \(V\gamma D p_s\) at steady state, growing linearly in retention. Against that, transformation and reprocessing cost scales with scanned bytes: a backfill over \(D\) days scans \(V\gamma D\) bytes at warehouse price \(p_q\) per byte scanned, so the same retention that is cheap to store can be expensive to replay if models scan indiscriminately. Partition pruning changes the effective \(V\) per query to only the partitions touched, which is why layout, not acronym, determines the bill.</p>
+<div class="math-display">\[\text{bronze cost} \approx V\gamma D p_s, \qquad \text{backfill scan} \approx V\gamma D_{\text{affected}}, \qquad E[\text{value of raw}] = P(\text{reprocess}) \times \text{cost of re-extract}\]</div>
+<p>The option value of raw data completes the derivation. Keeping bronze is buying an option whose payoff is avoiding re-extraction — or avoiding impossibility — when logic changes, bugs surface, or new questions arrive. If the probability of needing history within the retention window is \(q\) and re-extraction costs \(R\) (or is impossible because source systems purge), raw retention is justified while storage cost stays below \(qR\). ETL that discards detail is implicitly betting \(q\) is near zero; the historical record of finance restatements and metric redefinitions suggests that bet usually loses, which is the quantitative form of the ELT intuition.</p>
+<p><strong>Second hypothetical example.</strong> Suppose, hypothetically, a SaaS company emits 1.8 TB of billing and usage events daily, compressing to \(\gamma=0.25\), or 450 GB per day in bronze. Retaining 400 days stores 180 TB; at an illustrative 23 dollars per TB-month, that is about 4,100 dollars monthly — noticeable but small beside warehouse compute. A pricing-logic bug affecting 60 days requires scanning \(60 \times 450\) GB \(=27\) TB, feasible in hours with partition pruning. Sensitivity check: doubling retention to 800 days doubles storage to roughly 8,200 dollars monthly and doubles worst-case full backfill scans, so retention beyond regulatory need should move to colder, cheaper tiers rather than being deleted outright. If compression were half as effective, \(\gamma=0.5\), both storage and scan costs double again, which argues for investing in column ordering and encoding before arguing about ETL versus ELT.</p>
+<p>Edge cases beyond the standard list include deletion obligations: raw bronze makes erasure requests a search across every layer, snapshot, and backup, so tombstone propagation must be designed before the first request arrives. Streaming ingestion into bronze creates small files that poison later scans unless compaction runs continuously. Schema-on-read can silently reinterpret old data when a column's meaning changes but its name does not, producing trends that are artefacts of semantics, not business. Warehouse cost attribution fails when one team's exploratory scans consume the credits budgeted for production models, so per-model cost tagging is part of pipeline architecture. Raw landing zones are also an injection surface: unescaped strings from source systems become SQL or formula payloads downstream if models concatenate carelessly. Timezone-naive partition dates split a single business day across two partitions for global sources, corrupting daily aggregates in ways reconciliation may not catch.</p>
+<p>Decision rules: if source systems cannot replay history, then land raw data regardless of transformation placement, because discarded detail is unrecoverable at any price. If personal data must never persist raw, then tokenise or filter in a genuine pre-load ETL step and accept the reprocessing limits, because compliance outranks option value. If analysts iterate on logic weekly, then put transformation in warehouse SQL with versioned models, because iteration speed dominates compute differences. If scans dominate the bill, then fix partitioning, clustering, and incremental models before re-architecting, because layout usually explains the cost that acronyms get blamed for.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://iceberg.apache.org/docs/latest/">Apache Iceberg documentation</a></li>
+<li><a href="https://docs.getdbt.com/docs/introduction">dbt documentation: Introduction</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>ELT: land raw, transform in warehouse; ETL: transform first. Default modern: medallion bronze/silver/gold.</li>
@@ -584,7 +620,7 @@ freshness SLA: end-to-end latency = ingest lag + transform duration + publish</c
 <li>Tokenise PII at the boundary; catalogue bronze or it becomes a swamp.</li>
 </ul></article><nav class='pager'><a href='0272-plugin-extension-architectures-and-sandboxing.html'>&larr; Plugin/extension architectures and sandboxing</a><a class='next' href='0274-batch-pipeline-design-partitioning-idempotent-reruns.html'>Batch pipeline design: partitioning, idempotent reruns &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

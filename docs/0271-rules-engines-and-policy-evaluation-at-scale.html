@@ -4,6 +4,9 @@
 <title>Rules engines and policy evaluation at scale · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,30 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="rules-engines-and-policy-evaluation-at-scale">Rules engines and policy evaluation at scale</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Rules engines and policy evaluation at scale</span></nav><div class='page-meta'>13 · Architecture patterns · 1,701 words · ~9 min read</div><article><h1 id="rules-engines-and-policy-evaluation-at-scale">Rules engines and policy evaluation at scale</h1>
 <blockquote>13.2 Tenancy, regions &amp; platforms · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A rules engine evaluates declarative business or policy rules — pricing, eligibility, fraud checks, access control, content moderation — separately from application code, so rules can change, version, and be audited without redeploying services. Policy evaluation at scale adds the hard parts: evaluating thousands of rules per request within milliseconds, distributing rule updates to a fleet consistently, and recording exactly which rule version produced each decision. Examples span Drools/RETE engines, Open Policy Agent (OPA/Rego), AWS Verified Permissions/Cedar, and home-grown decision tables.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Hard-coded <code>if</code> chains bury business policy in code reviews and release trains. A rules engine treats policy as data: authored by product, risk, or compliance teams, tested like code, rolled out like configuration. The intuition to convey is separation of <em>mechanism</em> (fast, correct evaluation) from <em>policy</em> (frequently changing, human-owned rules) — with auditability as a first-class output, because "why was this loan declined?" must have a reproducible answer.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Input facts] --&gt; [Evaluator: compiled rule bundle vN] --&gt; [Decision]
-   bundle distributed to sidecars; log bundle version per decision</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 162" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">[Input facts]</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="35" text-anchor="middle">[Evaluator: compiled rule bundle</text>
+<text class="dg-text" x="430" y="52" text-anchor="middle">vN]</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">[Decision]</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">bundle distributed to sidecars; log bundle version per decision</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Input facts] --&gt; [Evaluator: compiled rule bundle vN] --&gt; [Decision]
+   bundle distributed to sidecars; log bundle version per decision</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Evaluation strategies differ by rule shape. <strong>Decision tables / first-match lists</strong> suit pricing tiers and eligibility: ordered rows, first match wins. <strong>RETE networks</strong> (Drools) compile many pattern-matching rules over facts into a shared discrimination network, so adding a fact incrementally updates partial matches instead of re-scanning all rules — cost scales with changes, not rule count. <strong>Policy languages</strong> (Rego, Cedar) evaluate authorisation queries against data, optimised for deny-by-default and formal analysability; Cedar policies can be machine-checked for properties like "no policy grants public access". At serving scale the pattern is: compile rules into an immutable bundle, distribute to sidecars/embedded evaluators, evaluate locally in-process to avoid a network hop:</p>
 <pre><code>decision = evaluate(bundle_version, input_facts)   # pure function
@@ -574,6 +592,18 @@ rollout: bundle v42 -&gt; 1% shadow -&gt; compare vs v41 -&gt; ramp -&gt; full</
 <p><strong>Q: Rules vs ML for fraud?</strong> A: ML ranks risk; rules enforce non-negotiables (sanctions, velocity caps) and provide explainable declines. Feed rule outcomes back as labels/features.</p>
 <p><strong>Q: A rule change must take effect in 60 seconds globally. How?</strong> A: Push-based bundle distribution with version acknowledgements, staleness alarms, and emergency deny-list channel separate from normal rollout.</p>
 <p><strong>Q: Testing strategy?</strong> A: Unit tests per rule, golden decision suites run against every bundle, shadow comparison in production, and property checks (no allow without MFA) where the language supports them.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Evaluation cost is governed by selectivity. If a bundle holds \(R\) rules and an index on tenant, geography, or product admits a fraction \(\sigma\) of them as candidates, per-request cost is roughly \(\sigma R\) rule checks rather than \(R\), and each check costs \(c\) for pattern matching plus fact access. The design goal is to make \(\sigma R c\) fit the latency budget at p99, not on average, because candidate sets are largest exactly for the biggest tenants and broadest geographies. RETE-style networks change the constant by sharing partial matches across rules, so incremental cost tracks changed facts; decision trees change the shape, evaluating a compiled path of depth near \(\log_2 R\) when rules partition the input space cleanly, at the price of recompilation whenever rules change.</p>
+<div class="math-display">\[T_{\text{eval}} \approx \sigma R c, \qquad \text{false declines/sec} = \lambda \cdot \text{FPR}, \qquad \text{staleness window} = \frac{\text{bundle size}}{\text{distribution bandwidth}} + \text{poll interval}\]</div>
+<p>The economics of a bad rule are equally derivable. At request rate \(\lambda\), a rule with false-positive rate \(\phi\) blocks \(\lambda\phi\) good requests per second, and if each blocked request carries margin \(v\), the burn rate is \(\lambda\phi v\) per second until rollback. That number, computed during shadow evaluation, should decide rollout speed: a rule whose shadow burn exceeds the fraud it prevents never ships, however principled it sounds. Bundle distribution adds a consistency window during which evaluators disagree; decisions in that window are individually explainable by version stamp but collectively inconsistent, which matters when two evaluators judge two halves of one transaction.</p>
+<p><strong>Second hypothetical example.</strong> Imagine, hypothetically, an insurance eligibility service evaluating 800 rules at 12,000 requests per second with a 10 ms budget. Indexing by state and product line gives \(\sigma \approx 0.05\), so about 40 candidate rules per request; at \(c \approx 20\) microseconds per check, evaluation takes roughly 0.8 ms, leaving ample headroom. Sensitivity check: if rule count doubles to 1,600 through acquisition of another insurer's book while selectivity stays fixed, candidates rise to 80 and evaluation to about 1.6 ms — still safe. But if a new cross-state product halves selectivity discipline so \(\sigma\) rises to \(0.2\), candidates jump to 320 and evaluation reaches 6.4 ms, close to budget once fact-fetching is included; indexing quality, not raw rule count, is the fragile term. A shadow rule blocking an extra 0.3% of applicants at this rate declines 36 people per second, which is the number that should appear in the rollout review.</p>
+<p>Edge cases beyond the standard list include time-of-check staleness, where facts such as account balance are fetched before evaluation but change before the decision is acted on, making a correct evaluation produce a wrong outcome. Rule authoring is a privilege-escalation surface: whoever can publish a bundle can allow anything, so authoring, approval, and deployment need separation of duties like production code. Explanations leak information — telling a fraudster exactly which velocity rule fired teaches evasion, so reason codes need granularity tiers for customers versus investigators. Decimal and timezone semantics quietly corrupt rules: amounts compared as floats, effective dates evaluated in server time instead of customer time. Rollback can fail when a new bundle expects a fact schema that older evaluators do not supply, so bundles and fact schemas must version together. Finally, decision caches keyed without tenant ID serve one tenant's outcome to another, a cross-tenant leak hiding inside a performance optimisation.</p>
+<p>Decision rules: if \(\sigma R c\) exceeds a third of the latency budget at p99, then improve indexing or compile to trees before adding rules, because tail latency is where policy systems die. If shadow evaluation shows false-positive burn above prevented loss, then narrow or reject the rule regardless of intent, because the arithmetic outranks the narrative. If a decision must be reproducible for regulators, then log bundle version, fact snapshot hash, and matched rules for every outcome, because reconstruction from memory is not audit. If evaluator failure would default to allow on a security policy, then fail closed and page, because an outage is recoverable and a silent bypass may not be.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.openpolicyagent.org/docs/latest/">Open Policy Agent documentation</a></li>
+<li><a href="https://docs.cedarpolicy.com/">Cedar policy language documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Policy as versioned data; mechanism in code; decisions logged with bundle version + matched rules.</li>
@@ -584,7 +614,7 @@ rollout: bundle v42 -&gt; 1% shadow -&gt; compare vs v41 -&gt; ramp -&gt; full</
 <li>Rules for hard constraints and explainability; ML for ranking; compose both.</li>
 </ul></article><nav class='pager'><a href='0270-workflow-orchestration-temporal-style-durable-execution.html'>&larr; Workflow orchestration (Temporal-style durable execution)</a><a class='next' href='0272-plugin-extension-architectures-and-sandboxing.html'>Plugin/extension architectures and sandboxing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
