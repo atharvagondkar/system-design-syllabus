@@ -7,17 +7,17 @@ order: 0
 
 System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.
 
-**477 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
+**506 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
 
 ## Sections
 
-- **1 · Interview method & communication** — 18 pages
+- **1 · Interview method & communication** — 20 pages
 - **2 · Fundamentals** — 24 pages
 - **3 · Load balancing & traffic** — 21 pages
 - **4 · Caching** — 17 pages
-- **5 · Databases** — 34 pages
-- **6 · Distributed systems theory** — 28 pages
-- **7 · Async & streaming** — 21 pages
+- **5 · Databases** — 37 pages
+- **6 · Distributed systems theory** — 29 pages
+- **7 · Async & streaming** — 22 pages
 - **8 · Storage & files** — 16 pages
 - **9 · Real-time & geo** — 17 pages
 - **10 · Reliability & SRE** — 20 pages
@@ -27,8 +27,9 @@ System design syllabus: distributed systems, data, reliability, AI systems desig
 - **14 · Data engineering for systems** — 14 pages
 - **15 · AI/ML system design** — 24 pages
 - **16 · Case playbooks & pattern recognition** — 20 pages
-- **17 · Latest AI systems design** — 92 pages
+- **17 · Latest AI systems design** — 111 pages
 - **18 · Cloud deployment architecture: AWS · GCP · Azure** — 55 pages
+- **19 · Frontend & client system design (new)** — 2 pages
 
 ## How to use this
 
