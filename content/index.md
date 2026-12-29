@@ -7,7 +7,7 @@ order: 0
 
 System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.
 
-**524 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
+**528 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
 
 ## Sections
 
@@ -27,7 +27,7 @@ System design syllabus: distributed systems, data, reliability, AI systems desig
 - **14 · Data engineering for systems** — 14 pages
 - **15 · AI/ML system design** — 24 pages
 - **16 · Case playbooks & pattern recognition** — 20 pages
-- **17 · Latest AI systems design** — 124 pages
+- **17 · Latest AI systems design** — 133 pages
 - **18 · Cloud deployment architecture: AWS · GCP · Azure** — 55 pages
 - **19 · Frontend & client system design (new)** — 2 pages
 
@@ -114,3 +114,19 @@ Creators from this sweep are in the [creators directory](creators-directory.html
 
 Creators from this sweep are in the [creators directory](creators-directory.html).
 <!-- rag-latency-bumped -->
+
+## New — Agent Engineer course (Dec 2026)
+
+- [Design a Google ADK / Gemini agent deployment at scale: session/state stores, sub-agent tree runtime, Agent Runtime vs own containers, A2A exposure and versioning](0524-design-a-google-adk-gemini-agent-deployment-at-scale-session-state-stores-sub-agent-tree-r.html)
+- [Prototype-to-production architecture migration: single-user demo to multi-tenant service — auth/ACLs, eval gates, observability, cost ceilings, data isolation](0525-prototype-to-production-architecture-migration-single-user-demo-to-multi-tenant-service-au.html)
+- [Design the framework-abstraction layer: one harness interface over ADK/LangGraph/OpenAI SDK, portability seams and migration/exit architecture](0526-design-the-framework-abstraction-layer-one-harness-interface-over-adk-langgraph-openai-sdk.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- agent-engineer-course-bumped -->
+
+## New — agent token cost / step economics (Dec 2026)
+
+- [Design a cost-bounded agent execution plane: deterministic prefetch, structured retry state and per-step two-call budget admission (AWS/GCP/Azure)](0527-design-a-cost-bounded-agent-execution-plane-deterministic-prefetch-structured-retry-state.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- agent-token-cost-bumped -->
