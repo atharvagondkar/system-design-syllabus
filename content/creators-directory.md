@@ -9,7 +9,7 @@ LinkedIn creators worth following for interview preparation and study, researche
 
 > Honesty notes: profile links are given only where the exact profile URL appeared in a source; otherwise only the verified post link is shown and no profile URL was guessed from a post slug. `reported` means the author claims a question was asked — that claim is the author's, not independently verified. `curated` is the author's own list/framework; `practice` is a mock or worked example. Company attributions are author claims. Dates are search-index labels from 2026-12-28 unless a publish date was shown. Questions are paraphrased, not copied; nothing here is leaked material, and no creator is affiliated with this site.
 
-**81 creators** in this directory.
+**84 creators** in this directory.
 
 ## Seed authors first
 
@@ -231,3 +231,16 @@ Added 2026-12-29 from the agent-token-cost sweep (seed author Olivier St-Amand, 
 
 - **Ofek Shaked (slug-derived)** — 1/N/0 routing rule: 1 frontier call to plan, N cheap calls to execute, 0 model calls for harness-enforceable checks (permissions, retries, idempotency, budgets, schema validation); tag calls plan/execute/verify/recover and cost by tag. Agent-token-cost sweep (2026-12-29): call-graph instrumentation and routing — plan/execute/verify/recover tags with cost by tag, and zero-model-call enforcement of permissions, retries, idempotency, budgets and schema validation in the harness. Name is slug-derived/unverified; author claims unverified.
   [1/N/0 routing: plan/execute/harness-enforced checks, cost by call tag (slug-derived name; author claims unverified)](https://www.linkedin.com/posts/ofek-shaked-6371b41b2_llm-agenticai-systemdesign-activity-7491141622387073024-GQ94) · System Design · study · study; slug-derived name, labelled; author claims unverified
+
+## Dec 2026 advanced-rag-hybrid creators (3 new)
+
+Added 2026-12-29 from the advanced RAG hybrid-search sweep (seed Sujan Kumar Reddy Vuyyuru, 2026-12-27, https://lnkd.in/p/duFyEhSJ). Profile URLs are shown only where verified in a source; for these new creators no profile URL was verified, so only verified post links are given and no profile URL was guessed from a post slug. Slug-derived, handle-only and company names are labelled. Author claims are unverified; questions derived from these sources are practice-style, not claimed as asked anywhere.
+
+- **Anupam Mangale** — AccessGuard RAG: ACL inside k-NN pre-filter, per-query group resolution, zero chunks = model never called. Advanced-rag-hybrid sweep: explicit DENY overrides group grant; group membership resolved per query, never from JWT, so revocation lands next query; zero retrievable chunks means abstention as no-call; append-only audit log; stated limits. Test/service counts author-claimed/unverified.
+  [AccessGuard RAG: ACL pre-filter, live revocation, abstain-as-no-call (author-claimed)](https://www.linkedin.com/posts/anupam-mangale_rag-llm-systemdesign-activity-7485417156738871296-f3mM) · System Design · study · study; author-claimed/unverified
+
+- **Ashish C Singh** — RBAC failure modes in RAG: post-filter recall collapse, pre-filter HNSW degradation, retry-widening timing oracle. Advanced-rag-hybrid sweep: dual-path planner (materialized authorized IDs vs coarse pre-filter + live ReBAC check), fixed oversample, CDC revocation, ACL-scoped cache keys, fail-closed. Promotional blueprint; every number author-claimed/unverified — taxonomy, not benchmarks.
+  [Three RBAC failure modes + dual-path planner (numbers author-claimed/unverified)](https://www.linkedin.com/posts/ashishcsingh_aiagentorg-the-central-hub-for-the-ai-activity-7536604504503320577-6nrD) · System Design · study · study; author-claimed/unverified
+
+- **Gowtam Singulur** — Enterprise access-control design Q&A: ACLs normalized at ingestion, enforce at retrieval, default-deny. Advanced-rag-hybrid sweep: identity as first-class input, allowed_users/groups/tenant_id across sources, audit log, evil-user QA tests. Permits post-filtering as fallback — weaker than pre-filter posts; contrast value. Author-claimed/unverified.
+  [Enterprise RAG access control: normalize ACLs, enforce at retrieval (author-claimed)](https://www.linkedin.com/posts/gowtam-singulur_genai-rag-machinelearning-activity-7403659605186392066-mSqk) · System Design · study · study; author-claimed/unverified

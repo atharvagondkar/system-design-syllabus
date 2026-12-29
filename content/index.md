@@ -7,7 +7,7 @@ order: 0
 
 System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.
 
-**528 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
+**529 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
 
 ## Sections
 
@@ -27,7 +27,7 @@ System design syllabus: distributed systems, data, reliability, AI systems desig
 - **14 · Data engineering for systems** — 14 pages
 - **15 · AI/ML system design** — 24 pages
 - **16 · Case playbooks & pattern recognition** — 20 pages
-- **17 · Latest AI systems design** — 133 pages
+- **17 · Latest AI systems design** — 134 pages
 - **18 · Cloud deployment architecture: AWS · GCP · Azure** — 55 pages
 - **19 · Frontend & client system design (new)** — 2 pages
 
@@ -130,3 +130,10 @@ Creators from this sweep are in the [creators directory](creators-directory.html
 
 Creators from this sweep are in the [creators directory](creators-directory.html).
 <!-- agent-token-cost-bumped -->
+
+## New — Advanced RAG hybrid search (Dec 2026)
+
+- [Candidate-generation diversity at scale: duplicate clusters, source caps and MMR inside the retrieval tier (AWS/GCP/Azure)](0528-candidate-generation-diversity-at-scale-duplicate-clusters-source-caps-and-mmr-inside-the-retrieval-tier-aws-g.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- advanced-rag-hybrid-bumped -->
