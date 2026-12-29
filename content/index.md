@@ -7,7 +7,7 @@ order: 0
 
 System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.
 
-**514 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
+**518 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
 
 ## Sections
 
@@ -27,7 +27,7 @@ System design syllabus: distributed systems, data, reliability, AI systems desig
 - **14 · Data engineering for systems** — 14 pages
 - **15 · AI/ML system design** — 24 pages
 - **16 · Case playbooks & pattern recognition** — 20 pages
-- **17 · Latest AI systems design** — 119 pages
+- **17 · Latest AI systems design** — 120 pages
 - **18 · Cloud deployment architecture: AWS · GCP · Azure** — 55 pages
 - **19 · Frontend & client system design (new)** — 2 pages
 
@@ -79,3 +79,14 @@ Creators from this sweep are in the [creators directory](creators-directory.html
 
 Creators from this sweep are in the [creators directory](creators-directory.html).
 <!-- rag-context-assembly-bumped -->
+
+<!-- ai-analytics-sweep-bumped -->
+
+<!-- agent-whole-system-bumped -->
+
+## New — agent whole-system (Dec 2026)
+
+- [Model-swap rollout architecture: shadow harness, eval gates, canary and rollback across AWS, GCP and Azure](0517-model-swap-rollout-architecture-shadow-harness-eval-gates-canary-and-rollback-across-aws-g.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- agent-whole-system-bumped -->
