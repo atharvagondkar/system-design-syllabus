@@ -7,7 +7,7 @@ order: 0
 
 System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.
 
-**512 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
+**514 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
 
 ## Sections
 
@@ -27,7 +27,7 @@ System design syllabus: distributed systems, data, reliability, AI systems desig
 - **14 · Data engineering for systems** — 14 pages
 - **15 · AI/ML system design** — 24 pages
 - **16 · Case playbooks & pattern recognition** — 20 pages
-- **17 · Latest AI systems design** — 117 pages
+- **17 · Latest AI systems design** — 119 pages
 - **18 · Cloud deployment architecture: AWS · GCP · Azure** — 55 pages
 - **19 · Frontend & client system design (new)** — 2 pages
 
@@ -71,3 +71,11 @@ Creators from this sweep are in the [creators directory](creators-directory.html
 
 Creators from this sweep are in the [creators directory](creators-directory.html).
 <!-- incident-agent-bumped -->
+
+## New — RAG context assembly (Dec 2026)
+
+- [Context assembler as a versioned serving stage: trace spans, budget arbitration as sessions lengthen, rank-1/2 drop alerting (AWS/GCP/Azure)](0512-context-assembler-as-a-versioned-serving-stage-trace-spans-budget-arbitration-as-sessions.html)
+- [Packing/selection architecture: greedy vs balanced vs proportional, dedupe-before-budget, diversity-constrained selection, reorder last](0513-packing-selection-architecture-greedy-vs-balanced-vs-proportional-dedupe-before-budget-div.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- rag-context-assembly-bumped -->

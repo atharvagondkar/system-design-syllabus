@@ -9,7 +9,7 @@ LinkedIn creators worth following for interview preparation and study, researche
 
 > Honesty notes: profile links are given only where the exact profile URL appeared in a source; otherwise only the verified post link is shown and no profile URL was guessed from a post slug. `reported` means the author claims a question was asked — that claim is the author's, not independently verified. `curated` is the author's own list/framework; `practice` is a mock or worked example. Company attributions are author claims. Dates are search-index labels from 2026-12-28 unless a publish date was shown. Questions are paraphrased, not copied; nothing here is leaked material, and no creator is affiliated with this site.
 
-**69 creators** in this directory.
+**71 creators** in this directory.
 
 ## Seed authors first
 
@@ -177,3 +177,14 @@ Added 2026-12-29 from the agent-harness-components sweep (seed author Sarveshwar
   [Representative post: OpenCode sandbox plugin (2026-12-18)](https://www.linkedin.com/posts/hamzaabili_github-hamza-abiliopencode-sandbox-opencode-activity-7539606075746983937-Fezl) · System Design · study · study; post opened and verified
 - **Kian Boon Teng** — Enterprise governed autonomy for agents: checkpoints, recovery, grading, approval. Event stream plus checkpoints, recovery, outcome rubrics/grader agents and human approval; deployment questions on access, approval, reconstruction, resume, grading and memory vs policy. References Anthropic/LangGraph/NIST in the post as reported.
   [Representative post: Enterprise governed autonomy (2026-05-16)](https://www.linkedin.com/posts/kian-boon-teng-7aa84933_artificialintelligence-ai-enterpriseai-activity-7461337707206688769-lA8p) · System Design · study · study; post opened and verified
+
+## Dec 2026 RAG context-assembly creators (2 new)
+
+Added 2026-12-29 from the RAG context-assembly sweep (seed author Shyam Sundar D, 2026-12-28). Profile URLs are shown only where verified in a source; otherwise only verified post links are given and no profile URL was guessed from a post slug. Author claims are unverified. Questions derived from these sources are practice-style, not claimed as asked anywhere.
+
+- **Alex Matos** — Context assembly as a real, owned architecture stage: drop authority, dedupe before budgeting. Assembly decides what is retrieved/carried over/compressed/visible per agent and is usually scattered across files and unowned. Comment thread on the post adds (as reported in dossier): assembly is the only stage authorised to drop; accidental dropping happens at token limit from the end; near-duplicates at the top survive while rank 4-5 disappears — dedupe before budgeting. Author claims unverified.
+  [Context Assembly is a Real Stage in Your Architecture (2026-09-07)](https://www.linkedin.com/posts/alexandre-matos_i-have-spent-the-last-few-years-building-activity-7502788737714638848-S1qL) · System Design · study · study; architecture/ownership angle
+- **Nishant Goyal** — Enterprise RAG silent-failure compounding: retrieval ceiling, lost-in-middle ordering, ANN boundary variance, must_contain tests. AWS Bedrock investigation (author-claimed CloudWatch evidence, unverified): retrieval ceiling (reranker cannot recover non-retrieved chunks; pool 3-10x final), lost-in-middle edge ordering, compressed reranker score spread (0.30-0.60) as chunking diagnostic, thin source coverage masquerading as retrieval failure, HNSW ANN non-determinism at top-K boundary (over-retrieve 25-30 for 5). Five-layer readiness framework incl. must_contain completeness tests. Date not rendered on fetched page.
+  [Pulse: silent risk in enterprise RAG deployment](https://www.linkedin.com/pulse/silent-risk-enterprise-rag-deployment-nishant-goyal-88mce) · System Design · study · study; name from article URL slug, evidence author-claimed
+- **Pinal Dave** (update, already listed above; not counted again) — + whole-window context budgeting: section allocation, stable cached prefix, context rot / relevance density. Assembly sweep addition (author heuristic, unverified): whole-window budget split 8% system/policy (stable cached prefix), 12% tool schemas, 30% retrieved evidence, 15% history (summarise beyond N turns), 10% scratchpad, 25% output reserve; 'context rot' — relevance density beats window size; never rewrite stable prefix mid-session (cache invalidation). Titled PhD on the post page per dossier; existing entry name kept.
+  [Context engineering budget split and context rot (2026-08-19)](https://www.linkedin.com/posts/pinal-dave_contextengineering-genai-aiarchitecture-activity-7495827737396305921-oaqi) · update 2026-12-29
