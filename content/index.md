@@ -7,7 +7,7 @@ order: 0
 
 System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.
 
-**518 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
+**524 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
 
 ## Sections
 
@@ -27,7 +27,7 @@ System design syllabus: distributed systems, data, reliability, AI systems desig
 - **14 · Data engineering for systems** — 14 pages
 - **15 · AI/ML system design** — 24 pages
 - **16 · Case playbooks & pattern recognition** — 20 pages
-- **17 · Latest AI systems design** — 120 pages
+- **17 · Latest AI systems design** — 124 pages
 - **18 · Cloud deployment architecture: AWS · GCP · Azure** — 55 pages
 - **19 · Frontend & client system design (new)** — 2 pages
 
@@ -90,3 +90,27 @@ Creators from this sweep are in the [creators directory](creators-directory.html
 
 Creators from this sweep are in the [creators directory](creators-directory.html).
 <!-- agent-whole-system-bumped -->
+
+## New — MCP 2027 (Dec 2026)
+
+- [Design MCP Events without sessions: webhook ingress, fan-out, ordering and backpressure on AWS, GCP and Azure](0518-design-mcp-events-without-sessions-webhook-ingress-fan-out-ordering-and-backpressure-on-aw.html)
+- [Design MCP Apps and UI resource serving at scale: sandboxing, CSP, versioning and CDN caching](0519-design-mcp-apps-and-ui-resource-serving-at-scale-sandboxing-csp-versioning-and-cdn-caching.html)
+- [Design an always-on agent fleet and multiplayer platform: scheduling, leases, shared state and blast-radius control](0520-design-an-always-on-agent-fleet-and-multiplayer-platform-scheduling-leases-shared-state-an.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- mcp-2027-bumped -->
+
+## New — ontology pillars (Dec 2026)
+
+- [Design a governed ontology/context layer for enterprise agents: term registry, versioned releases, change-notification fan-out, permission inheritance and MCP/API serving (AWS/GCP/Azure)](0521-design-a-governed-ontology-context-layer-for-enterprise-agents-term-registry-versioned-rel.html)
+- [Ontology storage and validation architecture: RDF triplestore vs property graph vs warehouse semantic views, SHACL pipeline at scale (AWS/GCP/Azure)](0522-ontology-storage-and-validation-architecture-rdf-triplestore-vs-property-graph-vs-warehous.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- ontology-pillars-bumped -->
+
+## New — RAG latency (Dec 2026)
+
+- [Parallel retrieval tail architecture: hedged replica reads, deadline-aware partial fusion and labelled incompleteness (AWS/GCP/Azure)](0523-parallel-retrieval-tail-architecture-hedged-replica-reads-deadline-aware-partial-fusion-an.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- rag-latency-bumped -->

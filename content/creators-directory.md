@@ -9,7 +9,7 @@ LinkedIn creators worth following for interview preparation and study, researche
 
 > Honesty notes: profile links are given only where the exact profile URL appeared in a source; otherwise only the verified post link is shown and no profile URL was guessed from a post slug. `reported` means the author claims a question was asked — that claim is the author's, not independently verified. `curated` is the author's own list/framework; `practice` is a mock or worked example. Company attributions are author claims. Dates are search-index labels from 2026-12-28 unless a publish date was shown. Questions are paraphrased, not copied; nothing here is leaked material, and no creator is affiliated with this site.
 
-**78 creators** in this directory.
+**80 creators** in this directory.
 
 ## Seed authors first
 
@@ -207,3 +207,20 @@ Added 2026-12-29 from the AI analytics platform sweep (seed author Sajjad M Khan
   [Databricks Genie ontology (2026-05-22)](https://www.linkedin.com/pulse/databricks-genie-ontology-saqlain-tahir-0hv8e) · SD / AI PM · study; update 2026-12-29
 - **Mohan Krishna M.** — Beyond governed data: validity, authority, confidence/staleness, materiality and action limits — what an agent may conclude or do; prompt-only rules are not governance, and removing the analyst removes human judgement unless designed back in. Author claims unverified.
   [Validity, authority and action limits](https://www.linkedin.com/posts/mohankrishnamannava_semanticlayer-agenticai-aianalytics-activity-7528527776019230721-2abG) · AI PM / SD · study; update 2026-12-29
+
+## Dec 2026 MCP 2027 creators (1 new)
+
+Added 2026-12-29 from the MCP 2027 sweep (seed author Sydney Runkle, 2026-12-28). Profile URLs are shown only where verified in a source; otherwise only verified post links are given and no profile URL was guessed from a post slug. Honesty: Tasks is a beta extension (GA in Claude), Events is beta, Apps is stable, Skills is GA in Claude since 2026-12-18, roadmap ETag caching is not generic tool-result caching, the seed's 6B downloads figure is an unverified author claim (primary source: 5B SDK downloads, Nov 2026), and the MCP roadmap is not firm commitments. Questions derived from these sources are practice-style, not claimed as asked anywhere.
+
+- **Darko Herceg** — Future of MCP 2027: stateless core, Tasks, Enterprise-Managed Authorization, Apps, Server Cards, Linux Foundation governance. Post 2026-07-19 (269 followers stated on fetched page). Pre-dates the 2026-07-28 spec final; Server Cards still beta/working-group, not a shipped standard. Useful architecture-level framing; verify status claims against current spec/roadmap before teaching.
+  [The future of MCP: what's coming in 2027 (2026-07-19)](https://www.linkedin.com/posts/darko-herceg-073a322b9_the-future-of-mcp-whats-coming-in-2027-activity-7484607997344710656-ysAb) · System Design · study · study; pre-spec-final, status caveats
+
+## Dec 2026 ontology-pillars creators (1 new)
+
+Added 2026-12-29 from the ontology-pillars sweep (seed author Anurag Karuparti, 2026-12-28, https://lnkd.in/p/dJn2Z-2v). Profile URLs are shown only where verified in a source; otherwise only verified post links are given and no profile URL was guessed from a post slug. Slug-derived names are labelled. Author claims are unverified; snippet themes should be re-opened before quoting. Standards baseline: SKOS 2009, OWL 2 2012, SHACL 2017 Recommendations; SHACL 1.2 is a Working Draft. Questions derived from these sources are practice-style, not claimed as asked anywhere.
+
+- **Alexandre Bertails** — Ontology connected to real data and serving queries (Netflix UDA context in snippet); competency questions as the good-enough test. Dossier post snippet mixes conference content: ontology must connect to real data and serve queries, competency questions as the acceptance test. Re-open before quoting; author claims unverified.
+  [Unified Data Architecture / ontology serving real queries](https://www.linkedin.com/posts/bertails_uda-unified-data-architecture-at-netflix-activity-7449831254335676416-BJz_) · System Design · study · study; snippet mixes conference content, unverified
+
+- **Suresh Rajashekaraiah** (update, already listed above; not counted again) —; ontology-pillars sweep: ontology-in-context vs ontology-as-tool vs behind a semantic service, deterministic validator as control layer. Ontology-pillars sweep update (2026-12-29): semantic authority outside the LLM; three delivery patterns — ontology in context, ontology as tool, ontology behind a semantic service — with a deterministic validator as control layer (dossier snippet theme; author claims unverified).
+  [Semantic authority outside the LLM: ontology delivery patterns](https://www.linkedin.com/posts/suresh-rajashekaraiah_ai-agenticai-enterpriseai-activity-7492746896105451520-EMn8) · update 2026-12-29 (ontology-pillars sweep; no duplicate creator)
