@@ -9,7 +9,7 @@ LinkedIn creators worth following for interview preparation and study, researche
 
 > Honesty notes: profile links are given only where the exact profile URL appeared in a source; otherwise only the verified post link is shown and no profile URL was guessed from a post slug. `reported` means the author claims a question was asked — that claim is the author's, not independently verified. `curated` is the author's own list/framework; `practice` is a mock or worked example. Company attributions are author claims. Dates are search-index labels from 2026-12-28 unless a publish date was shown. Questions are paraphrased, not copied; nothing here is leaked material, and no creator is affiliated with this site.
 
-**80 creators** in this directory.
+**81 creators** in this directory.
 
 ## Seed authors first
 
@@ -224,3 +224,10 @@ Added 2026-12-29 from the ontology-pillars sweep (seed author Anurag Karuparti, 
 
 - **Suresh Rajashekaraiah** (update, already listed above; not counted again) —; ontology-pillars sweep: ontology-in-context vs ontology-as-tool vs behind a semantic service, deterministic validator as control layer. Ontology-pillars sweep update (2026-12-29): semantic authority outside the LLM; three delivery patterns — ontology in context, ontology as tool, ontology behind a semantic service — with a deterministic validator as control layer (dossier snippet theme; author claims unverified).
   [Semantic authority outside the LLM: ontology delivery patterns](https://www.linkedin.com/posts/suresh-rajashekaraiah_ai-agenticai-enterpriseai-activity-7492746896105451520-EMn8) · update 2026-12-29 (ontology-pillars sweep; no duplicate creator)
+
+## Dec 2026 agent-token-cost creators (1 new)
+
+Added 2026-12-29 from the agent-token-cost sweep (seed author Olivier St-Amand, 2026-12-28, https://lnkd.in/p/dQHnbNnY). Profile URLs are shown only where verified in a source; otherwise only verified post links are given and no profile URL was guessed from a post slug. Slug-derived and handle-only names are labelled. All figures (85% fewer tokens, QA loop 145K to 22K, single-pass -80%, $1.50 to $0.01, tokens -64% but bill +5%) are author-reported, unverified — teach the audit method and eval gate, not the percentages.
+
+- **Ofek Shaked (slug-derived)** — 1/N/0 routing rule: 1 frontier call to plan, N cheap calls to execute, 0 model calls for harness-enforceable checks (permissions, retries, idempotency, budgets, schema validation); tag calls plan/execute/verify/recover and cost by tag. Agent-token-cost sweep (2026-12-29): call-graph instrumentation and routing — plan/execute/verify/recover tags with cost by tag, and zero-model-call enforcement of permissions, retries, idempotency, budgets and schema validation in the harness. Name is slug-derived/unverified; author claims unverified.
+  [1/N/0 routing: plan/execute/harness-enforced checks, cost by call tag (slug-derived name; author claims unverified)](https://www.linkedin.com/posts/ofek-shaked-6371b41b2_llm-agenticai-systemdesign-activity-7491141622387073024-GQ94) · System Design · study · study; slug-derived name, labelled; author claims unverified
