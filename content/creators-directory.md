@@ -9,7 +9,7 @@ LinkedIn creators worth following for interview preparation and study, researche
 
 > Honesty notes: profile links are given only where the exact profile URL appeared in a source; otherwise only the verified post link is shown and no profile URL was guessed from a post slug. `reported` means the author claims a question was asked — that claim is the author's, not independently verified. `curated` is the author's own list/framework; `practice` is a mock or worked example. Company attributions are author claims. Dates are search-index labels from 2026-12-28 unless a publish date was shown. Questions are paraphrased, not copied; nothing here is leaked material, and no creator is affiliated with this site.
 
-**71 creators** in this directory.
+**78 creators** in this directory.
 
 ## Seed authors first
 
@@ -188,3 +188,22 @@ Added 2026-12-29 from the RAG context-assembly sweep (seed author Shyam Sundar D
   [Pulse: silent risk in enterprise RAG deployment](https://www.linkedin.com/pulse/silent-risk-enterprise-rag-deployment-nishant-goyal-88mce) · System Design · study · study; name from article URL slug, evidence author-claimed
 - **Pinal Dave** (update, already listed above; not counted again) — + whole-window context budgeting: section allocation, stable cached prefix, context rot / relevance density. Assembly sweep addition (author heuristic, unverified): whole-window budget split 8% system/policy (stable cached prefix), 12% tool schemas, 30% retrieved evidence, 15% history (summarise beyond N turns), 10% scratchpad, 25% output reserve; 'context rot' — relevance density beats window size; never rewrite stable prefix mid-session (cache invalidation). Titled PhD on the post page per dossier; existing entry name kept.
   [Context engineering budget split and context rot (2026-08-19)](https://www.linkedin.com/posts/pinal-dave_contextengineering-genai-aiarchitecture-activity-7495827737396305921-oaqi) · update 2026-12-29
+
+## Dec 2026 AI analytics platform creators (7 new)
+
+Added 2026-12-29 from the AI analytics platform sweep (seed author Sajjad M Khan, 2026-12-27). Concepts are paraphrased from public posts; author claims are unverified and vendor/self-reported accuracy figures are directional only. Profile URLs are shown only where verified in a source; otherwise only verified post links are given and no profile URL was guessed from a post slug. Questions derived from these sources are practice-style, not claimed as asked anywhere.
+
+- **Sajjad M Khan** — Seed post (2026-12-27): an AI-powered analytics platform is not LLM + database — governed data foundation, semantic/metrics layer, validated queries, stats/anomaly/forecast with observed-vs-causal discipline, RBAC/row-level/tenant isolation, evidence/definitions/freshness grounding, query + analytical correctness evals, monitoring and human oversight. Author claims unverified.
+  [Seed post: AI analytics platform architecture (2026-12-27)](https://lnkd.in/p/dGPHwT6d) · AI PM / AI Eng / SD / FDE · study; update 2026-12-29
+- **Adarsh Goyal** — Two mistakes data teams make: feeding historical SQL instead of a semantic layer as grammar engine (LLM emits structured JSON, deterministic compiler writes SQL), isolating semantic layers per business unit, and not outsourcing ETL to the semantic layer — denormalise raw tables into clean base tables first. Author claims unverified.
+  [Semantic layer as grammar engine](https://www.linkedin.com/posts/adarsh-goyal-3a240280_two-big-mistakes-that-data-teams-make-when-activity-7489841655852781568-XbLk) · AI Eng / SD · study; update 2026-12-29
+- **Nilesh Tiwari** — Designing an AI analytics assistant on a SQL database: schema + metric retrieval (definitions, synonyms, example queries), why basic text-to-SQL fails on joins and revenue definitions, and accuracy drivers. Author claims unverified.
+  [Designing an AI analytics assistant](https://www.linkedin.com/pulse/designing-ai-analytics-assistant-top-sql-database-nilesh-tiwari-yl7cc) · SD / AI Eng · study; update 2026-12-29
+- **Anatoliy Ponomarenko** — Three layers between agent and warehouse — connection, metadata, semantics — and the warning that metadata without semantics produces correct SQL and wrong answers. Author claims unverified.
+  [Connection, metadata, semantics layers](https://www.linkedin.com/posts/aeponomarenko_a-month-ago-i-said-stop-building-mcp-servers-activity-7450865181871636480-AQZr) · SD / AI Eng · study; update 2026-12-29
+- **GyaanSetu AI** — Intent-to-semantic rather than text-to-SQL: server-side access context (user/tenant/role, never from model or browser), row-level and column controls, query budgets, logging of question/intent/policy decision, and tenant-leak tests. Author claims unverified.
+  [Intent-to-semantic, tenant-safe access](https://www.linkedin.com/posts/gyaansetu-ai_%F0%9D%97%94%F0%9D%97%9C-%F0%9D%97%94%F0%9D%97%BB%F0%9D%97%AE%F0%9D%97%B9%F0%9D%98%86%F0%9D%98%81%F0%9D%97%B6%F0%9D%97%B0%F0%9D%98%80-%F0%9D%97%A5%F0%9D%97%BC%F0%9D%98%84-%F0%9D%97%9F%F0%9D%97%B2%F0%9D%98%83%F0%9D%97%B2%F0%9D%97%B9-activity-7486990139127275520-VF1_) · SD / AI Eng · study; update 2026-12-29
+- **Saqlain Tahir** — Databricks Genie ontology (2026-05-22): Unity Catalog, business semantics/metric views and compound AI in a five-tier stack, so dashboards and agents share the same definitions. Author claims unverified.
+  [Databricks Genie ontology (2026-05-22)](https://www.linkedin.com/pulse/databricks-genie-ontology-saqlain-tahir-0hv8e) · SD / AI PM · study; update 2026-12-29
+- **Mohan Krishna M.** — Beyond governed data: validity, authority, confidence/staleness, materiality and action limits — what an agent may conclude or do; prompt-only rules are not governance, and removing the analyst removes human judgement unless designed back in. Author claims unverified.
+  [Validity, authority and action limits](https://www.linkedin.com/posts/mohankrishnamannava_semanticlayer-agenticai-aianalytics-activity-7528527776019230721-2abG) · AI PM / SD · study; update 2026-12-29
