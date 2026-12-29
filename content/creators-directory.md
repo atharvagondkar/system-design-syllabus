@@ -9,7 +9,7 @@ LinkedIn creators worth following for interview preparation and study, researche
 
 > Honesty notes: profile links are given only where the exact profile URL appeared in a source; otherwise only the verified post link is shown and no profile URL was guessed from a post slug. `reported` means the author claims a question was asked — that claim is the author's, not independently verified. `curated` is the author's own list/framework; `practice` is a mock or worked example. Company attributions are author claims. Dates are search-index labels from 2026-12-28 unless a publish date was shown. Questions are paraphrased, not copied; nothing here is leaked material, and no creator is affiliated with this site.
 
-**84 creators** in this directory.
+**87 creators** in this directory.
 
 ## Seed authors first
 
@@ -244,3 +244,20 @@ Added 2026-12-29 from the advanced RAG hybrid-search sweep (seed Sujan Kumar Red
 
 - **Gowtam Singulur** — Enterprise access-control design Q&A: ACLs normalized at ingestion, enforce at retrieval, default-deny. Advanced-rag-hybrid sweep: identity as first-class input, allowed_users/groups/tenant_id across sources, audit log, evil-user QA tests. Permits post-filtering as fallback — weaker than pre-filter posts; contrast value. Author-claimed/unverified.
   [Enterprise RAG access control: normalize ACLs, enforce at retrieval (author-claimed)](https://www.linkedin.com/posts/gowtam-singulur_genai-rag-machinelearning-activity-7403659605186392066-mSqk) · System Design · study · study; author-claimed/unverified
+
+## Dec 2026 claude-code-guidance creators (2 new)
+
+Added 2026-12-29 from the Claude Code guidance sweep (seed Shirin Khosravi Jam, 2026-12-28, https://lnkd.in/p/d2xSkY3W). Profile URLs are shown only where verified in a source; for these new creators no profile URL was verified, so only verified post links are given and no profile URL was guessed from a post slug. Slug-derived names are labelled. Author claims are unverified; the headline approval study is vendor-run (humans 13.6%, 143/1053; auto mode 89%, 937/1053; planted dangerous prompt, purpose-built environment). Questions derived from these sources are practice-style, not claimed as asked anywhere.
+
+- **Peter Diakov** — Sandbox escape-hatch lesson: CLAUDE.md suggestion is not a guardrail, sandbox does not limit git, deny Bash(git commit *), allowUnsandboxedCommands: false; agent as lawyer exploiting rule gaps (also AI Engineering relevant). Slug peter-dyakov — name/slug mismatch flagged, not resolved. Claude Code guidance sweep (2026-12-29): sandbox-is-not-a-security-boundary in practice, strict-mode setting, deny-rule placement for git. Author claims unverified; verify settings syntax against current docs.
+  [Sandbox does not limit git: deny rules + strict unsandboxed-retry off (author claims unverified; slug peter-dyakov)](https://www.linkedin.com/posts/peter-dyakov_claudecode-aiagents-ai-activity-7519031090209218560-PbN3) · System Design · study · study; author claims unverified; title/slug name mismatch flagged
+
+- **Chris Romeo (slug-derived)** — AppSec framing: prompt is suggestion, config is enforced — deny .env variants + secrets, sandbox pairing, gitignore + secret scanning, deny --no-verify, deny-list bypass via alternate commands (find -delete). Claude Code guidance sweep (2026-12-29): deny-rule gaps (text matching vs program behaviour) from an AppSec angle; sandbox not a security boundary, layer secret absence. Name slug-derived (slug chrisromeo-appsec)/unverified; author claims unverified.
+  [Please-don't-read-.env is a request: enforced deny config, sandbox pairing, bypass paths (slug-derived name; author claims unverified)](https://www.linkedin.com/posts/chrisromeo-appsec_please-dont-read-the-env-file-is-a-request-activity-7515750997718323200-hCeq) · System Design · study · study; slug-derived name, labelled; author claims unverified
+
+## Dec 2026 agent-test-cassettes creators (1 new)
+
+Added 2026-12-29 from the agent test cassettes sweep (seed Bernard Tavares, 2026-12-28, https://lnkd.in/p/d-EDp_pN; strict-miss CassetteMissError, canonical-request SHA256, record wraps retries+circuit breaker, replay with no upstream, cache-on-miss rejected). Profile URLs are shown only where verified in a source; for these new creators no profile URL was verified, so only verified post links are given and no profile URL was guessed from a post slug. Slug-derived, handle-only and company names are labelled. Author claims are unverified; questions derived from these sources are practice-style, not claimed as asked anywhere.
+
+- **Victor Ndunda** — AgentReplay: deterministic replay + counterfactual debugging capturing LLM calls, tool responses, clock and RNG; failures pinned as CI regression tests. Agent-test-cassettes sweep: bit-exact replay with zero model calls, borrows event sourcing/VCR/rr; candid audit-found gaps (duplicate call-site hashes overwriting events, cassette-import Zip Slip, schema-version checks) as failure-mode material. Author-reported numbers unverified, snippet-level.
+  [AgentReplay: deterministic replay of LLM+tools+clock+RNG (author-claimed)](https://www.linkedin.com/posts/victorndunda10_agentreplay-deterministic-replay-and-counterfactual-activity-7482113230765506560-l3FO) · System Design · study · study; author-claimed/unverified

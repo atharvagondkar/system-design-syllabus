@@ -7,7 +7,7 @@ order: 0
 
 System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.
 
-**529 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
+**532 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
 
 ## Sections
 
@@ -27,7 +27,7 @@ System design syllabus: distributed systems, data, reliability, AI systems desig
 - **14 · Data engineering for systems** — 14 pages
 - **15 · AI/ML system design** — 24 pages
 - **16 · Case playbooks & pattern recognition** — 20 pages
-- **17 · Latest AI systems design** — 134 pages
+- **17 · Latest AI systems design** — 137 pages
 - **18 · Cloud deployment architecture: AWS · GCP · Azure** — 55 pages
 - **19 · Frontend & client system design (new)** — 2 pages
 
@@ -137,3 +137,24 @@ Creators from this sweep are in the [creators directory](creators-directory.html
 
 Creators from this sweep are in the [creators directory](creators-directory.html).
 <!-- advanced-rag-hybrid-bumped -->
+
+## New — Claude Code guidance: approval fatigue, instruction hygiene, verification loops (Dec 2026)
+
+- [Design parallel cloud coding-agent sessions: ephemeral clean machines, credential brokering and the merge queue (AWS/GCP/Azure)](0529-design-parallel-cloud-coding-agent-sessions-ephemeral-clean-machines-credential-brokering-and-the-merge-queue.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- claude-code-guidance-bumped -->
+
+## New — AI feature marble run (Dec 2026)
+
+- [Design EU AI Act high-risk compliance architecture: risk-tier routing, record-keeping, human oversight, data governance and conformity evidence (AWS/GCP/Azure)](0530-design-eu-ai-act-high-risk-compliance-architecture-risk-tier-routing-record-keeping-human-oversight-data-gover.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- ai-feature-marble-run-bumped -->
+
+## New — Agent test cassettes: record/replay (Dec 2026)
+
+- [Replay-gateway test infrastructure at scale: content-addressed cassette store, no-upstream CI execution and tenant isolation on AWS, GCP and Azure](0531-replay-gateway-test-infrastructure-at-scale-content-addressed-cassette-store-no-upstream-ci-execution-and-tena.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- agent-test-cassettes-bumped -->
