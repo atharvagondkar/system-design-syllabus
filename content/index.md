@@ -7,7 +7,7 @@ order: 0
 
 System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.
 
-**510 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
+**512 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
 
 ## Sections
 
@@ -27,7 +27,7 @@ System design syllabus: distributed systems, data, reliability, AI systems desig
 - **14 · Data engineering for systems** — 14 pages
 - **15 · AI/ML system design** — 24 pages
 - **16 · Case playbooks & pattern recognition** — 20 pages
-- **17 · Latest AI systems design** — 115 pages
+- **17 · Latest AI systems design** — 117 pages
 - **18 · Cloud deployment architecture: AWS · GCP · Azure** — 55 pages
 - **19 · Frontend & client system design (new)** — 2 pages
 
@@ -63,3 +63,11 @@ Creators from these sweeps are in the [creators directory](creators-directory.ht
 
 Creators from this sweep are in the [creators directory](creators-directory.html).
 <!-- harness-components-bumped -->
+
+## New — incident / RCA agents (Dec 2026)
+
+- [Alert-storm collapsing and agent availability: one incident, one investigation, even when the platform is down](0510-alert-storm-collapsing-and-agent-availability-one-incident-one-investigation-even-when-the.html)
+- [Service-catalogue dependency map and tiered remediation plane: declared graph, freshness and earned autonomy](0511-service-catalogue-dependency-map-and-tiered-remediation-plane-declared-graph-freshness-and.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- incident-agent-bumped -->
