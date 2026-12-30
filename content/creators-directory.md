@@ -9,7 +9,7 @@ LinkedIn creators worth following for interview preparation and study, researche
 
 > Honesty notes: profile links are given only where the exact profile URL appeared in a source; otherwise only the verified post link is shown and no profile URL was guessed from a post slug. `reported` means the author claims a question was asked — that claim is the author's, not independently verified. `curated` is the author's own list/framework; `practice` is a mock or worked example. Company attributions are author claims. Dates are search-index labels from 2026-12-28 unless a publish date was shown. Questions are paraphrased, not copied; nothing here is leaked material, and no creator is affiliated with this site.
 
-**91 creators** in this directory.
+**99 creators** in this directory.
 
 ## Seed authors first
 
@@ -281,3 +281,32 @@ Added 2026-12-30 from the reranker-threshold sweep (seed Nallakantham Jagadeesh,
 
 - **Sachin Kumar** — Azure AI Search semantic reranker scores (0-4) are ordinal within a candidate pool, not cardinal across pools or indexes; pool composition shifts the distribution; merge by RRF rank or a unified rerank pass, never by merging scores. Directly relevant to threshold config and score-semantics recording. Author claims unverified.
   [Semantic reranker scores are ordinal within a pool, not cardinal across pools](https://www.linkedin.com/posts/sachin-kumar-9a690a1b6_rag-semanticsearch-informationretrieval-activity-7441268774974070784-M190) · System Design · study · author claims unverified
+
+
+## Dec 2026 agent-substrate creators (8 new in this directory)
+
+Added 2026-12-30 from the agent-substrate sweep (seed Shubham Saboo, 2026-12-29, https://lnkd.in/p/dnzJcezb — 100 Antigravity SDK agents on 20 workers; documented demo, synthetic data, capacity only; 'millions' is a vendor design/benchmark claim, '100% open source' is false end-to-end, Codex/Claude Code untested in that demo). Shubham Saboo was updated in place above (PM + interview directories), not counted again; Stanislav Beliaev (slug stasbel) was updated in place above (engineering + interview directories) with a copy flag, not counted again. Each new creator has one primary category so counts reconcile across directories (7 AI Engineering, 8 System Design, 0 new AI PM). Profile URLs are shown only where verified in a source; for these creators only verified post links are given and no profile URL was guessed from a post slug. Promo, reshare, copy and accuracy flags from the research dossier are preserved on the entries; vendor numbers are vendor claims. Questions derived from these sources are practice-style, not claimed as asked anywhere.
+
+- **The Code Cruise** — Video explainer: 100 coding agents at 2 GiB each do not need 100 pods; ~10 active, 90 idle holding RAM; suspend snapshots memory+files, router holds the request, restore onto a warm worker (<500ms vendor claim); honest costs named (snapshot storage, waiting/503 when workers full); ~250 actors/8 pods demo cited. Promo: channel CTA only. Author claims unverified.
+  [100 agents, ~10 active: suspend, snapshot, restore on a warm worker](https://www.linkedin.com/posts/thecodecruise_kubernetes-kubernetes-aiagents-activity-7530688868510175232-U6ck) · System Design · study · 2026-11-23 · author claims unverified unless labelled vendor
+
+- **Pratik Dhanave** — Attributed summary of an Agent Substrate post: suspend/wake, <1s cached restore within 30 min else object storage, up to 1,000 actors/worker (vendor claim), sizing example (1,000 actors at 8% active, 2x headroom, 4 worker pods), actor/worker/gateway split; caveats kept (snapshot size, DB/MCP reconnect, consistent hardware/runtime). Framing: pay for active turns, not signups. Copy: attributed summary, not disguised as original.
+  [Pay for active turns, not signups: substrate sizing with caveats](https://www.linkedin.com/posts/pratikdhanave_agenticai-aiengineering-kubernetes-activity-7530880731493986304-GaV9) · System Design · study · 2026-11-24 · author claims unverified unless labelled vendor
+
+- **Maciej Rozacki** — Reshare of Google's Agent Substrate-on-GKE availability announcement with a one-line intro; announcement claims 10x density, sub-500ms resume, >500 activations/sec, scale to millions. Promo: yes, vendor announcement amplification; treat numbers as Google vendor claims, date-stamped Sep 2026.
+  [Agent Substrate available on GKE (Google announcement reshare; vendor claims)](https://www.linkedin.com/posts/maciejrozacki_agent-substrate-available-on-gke-google-activity-7505896012998180867-yAp8) · System Design · study · 2026-09-16 · author claims unverified unless labelled vendor
+
+- **Casey West** — Critical-numbers post: on one n2-standard-48 node, GKE Agent Sandbox benchmark 61 to 274 agents; gVisor isolation explains 61 to 88, snapshotting idle agents explains 88 to 274; idle agents hoard RAM, not CPU; checkpoint/restore becoming a runtime standard (CRI/Kubernetes). Numbers attributed to Google's benchmark (vendor-reported). Promo: links own blog.
+  [Idle agents hoard RAM, not CPU: decomposing the 61-to-274 benchmark](https://www.linkedin.com/posts/caseywest_your-agents-arent-too-insecure-theyre-activity-7492925941204107264-Bzye) · System Design · study · 2026-08-11 · author claims unverified unless labelled vendor
+
+- **Dr. Stefan Schimanski** — Code-level substrate follow-up: transactional BindActorToWorker scheduling, crash recovery via assignment-committed-before-restore plus leases/epochs, Cloud Hypervisor joins gVisor, memory snapshots carry runtime-compatibility info with rootfs fallback, async suspend can lose state if the node dies before upload, self-suspend is cooperative with no general idle detector. Strong anti-hype source. Author claims unverified.
+  [I read the code again: substrate scheduling, fencing and async-suspend loss](https://www.linkedin.com/posts/stefanschimanski_i-read-the-code-again-googles-agent-substrate-activity-7532016951745761280-64f5) · System Design · study · 2026-11-27 · author claims unverified unless labelled vendor
+
+- **Bilgin Ibryam** — Architecture-trend framing: agents as stateful actors suspending/resuming on shared worker pods; state moves next to compute as actor snapshots; gVisor/microVM isolation; egress as the critical boundary; identity must survive worker changes (SPIFFE, OAuth token exchange). Opinion/forecast, labelled as such.
+  [Stateful actors on shared workers: egress and identity as the boundary](https://www.linkedin.com/posts/bibryam_%F0%9D%97%94%F0%9D%97%B4%F0%9D%97%B2%F0%9D%97%BB%F0%9D%98%81-%F0%9D%97%B6%F0%9D%97%BB%F0%9D%97%B3%F0%9D%97%BF%F0%9D%97%AE%F0%9D%98%80%F0%9D%98%81%F0%9D%97%B0%F0%9D%98%81%F0%9D%97%B0%F0%9D%98%82-activity-7532562867653627904-IZW-) · System Design · study · 2026-11-28 · author claims unverified unless labelled vendor
+
+- **Shekhar Patil** — Sandbox map on three axes (lifetime, CPU/GPU, stateless/stateful identity): E2B snapshot-resume spawn, Modal GPU cold-start and gVisor, Fly Sprites long-lived per-agent with object-storage source of truth. Promo: links own series. Contamination flag: series blocks recycle near-verbatim across posts, and one series claim that gVisor has no snapshot/restore contradicts gVisor's documented checkpoint/restore — do not quote that line. Not Amit Shekhar (different creator, already listed).
+  [The agent sandbox map: lifetime, GPU and stateful identity axes](https://www.linkedin.com/posts/cshekharpatil_the-agent-sandbox-map-activity-7460278194865094656-Y2Rq) · System Design · study · 2026-05-13 · author claims unverified unless labelled vendor
+
+- **Jake Gaylor** — Sandbox as a new software class (Fly Sprites, Vercel Sandbox, AWS Lambda MicroVMs, Daytona/E2B/Modal/Cloudflare/Runloop/Blaxel) with an operator study list: CRIU vs gVisor checkpoint/restore and what fails to survive (open TCP, GPU state), gVisor vs Firecracker, egress allowlists, snapshot-boot patching, SPIFFE-style workload identity at user scale. Promo: links own blog. Name from linked blog. Best what-breaks checklist in the sweep.
+  [Sandboxes as a software class: what fails to survive checkpoint/restore](https://www.linkedin.com/posts/jhgaylor_platformengineering-kubernetes-aiagents-activity-7487900159616372736-TDzy) · System Design · study · 2026-07-28 · author claims unverified unless labelled vendor

@@ -7,7 +7,7 @@ order: 0
 
 System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.
 
-**534 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
+**535 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
 
 ## Sections
 
@@ -173,3 +173,10 @@ Creators from this sweep are in the [creators directory](creators-directory.html
 
 Creators from this sweep are in the [creators directory](creators-directory.html).
 <!-- reranker-threshold-bumped -->
+
+## New — Agent substrate: design the sandbox substrate for 100k idle sessions (Dec 2026)
+
+- [Design the agent sandbox substrate: snapshot, hibernate and multiplex 100k mostly-idle sessions — density, restore latency, migration and fencing on AWS, GCP and Azure](0535-design-the-agent-sandbox-substrate-snapshot-hibernate-multiplex-100k-idle-sessions-aws-gcp-azure.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- agent-substrate-bumped -->
