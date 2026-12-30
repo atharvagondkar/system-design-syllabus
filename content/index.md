@@ -7,7 +7,7 @@ order: 0
 
 System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.
 
-**532 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
+**534 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
 
 ## Sections
 
@@ -27,7 +27,7 @@ System design syllabus: distributed systems, data, reliability, AI systems desig
 - **14 · Data engineering for systems** — 14 pages
 - **15 · AI/ML system design** — 24 pages
 - **16 · Case playbooks & pattern recognition** — 20 pages
-- **17 · Latest AI systems design** — 137 pages
+- **17 · Latest AI systems design** — 139 pages
 - **18 · Cloud deployment architecture: AWS · GCP · Azure** — 55 pages
 - **19 · Frontend & client system design (new)** — 2 pages
 
@@ -158,3 +158,18 @@ Creators from this sweep are in the [creators directory](creators-directory.html
 
 Creators from this sweep are in the [creators directory](creators-directory.html).
 <!-- agent-test-cassettes-bumped -->
+
+## New — Applied-AI study list: answer engine at scale, codebase-context retrieval (Dec 2026)
+
+- [Design a Perplexity-style answer engine at scale: web index freshness, retrieval and rerank, citation checking, model routing and cost per answered query on AWS, GCP and Azure](0532-design-a-perplexity-style-answer-engine-at-scale-web-index-freshness-retrieval-and-rerank-citation-checking-mod.html)
+- [Design codebase-context retrieval for a coding agent: repo indexing pipeline, incremental updates, hybrid code search, privacy boundaries and Tab-vs-agent latency on AWS, GCP and Azure](0533-design-codebase-context-retrieval-for-a-coding-agent-repo-indexing-pipeline-incremental-updates-hybrid-code-se.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- applied-ai-study-list-bumped -->
+
+## New — Reranker thresholding as versioned config (Dec 2026)
+
+- [Reranker thresholding as versioned config: score-distribution monitoring, empty-rate alerting and fail-open Top-K vs fail-closed abstention on AWS, GCP and Azure](0534-reranker-thresholding-as-versioned-config-score-monitoring-empty-rate-alerting-fail-open-vs-fail-closed.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- reranker-threshold-bumped -->

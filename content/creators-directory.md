@@ -9,7 +9,7 @@ LinkedIn creators worth following for interview preparation and study, researche
 
 > Honesty notes: profile links are given only where the exact profile URL appeared in a source; otherwise only the verified post link is shown and no profile URL was guessed from a post slug. `reported` means the author claims a question was asked — that claim is the author's, not independently verified. `curated` is the author's own list/framework; `practice` is a mock or worked example. Company attributions are author claims. Dates are search-index labels from 2026-12-28 unless a publish date was shown. Questions are paraphrased, not copied; nothing here is leaked material, and no creator is affiliated with this site.
 
-**87 creators** in this directory.
+**91 creators** in this directory.
 
 ## Seed authors first
 
@@ -261,3 +261,23 @@ Added 2026-12-29 from the agent test cassettes sweep (seed Bernard Tavares, 2026
 
 - **Victor Ndunda** — AgentReplay: deterministic replay + counterfactual debugging capturing LLM calls, tool responses, clock and RNG; failures pinned as CI regression tests. Agent-test-cassettes sweep: bit-exact replay with zero model calls, borrows event sourcing/VCR/rr; candid audit-found gaps (duplicate call-site hashes overwriting events, cassette-import Zip Slip, schema-version checks) as failure-mode material. Author-reported numbers unverified, snippet-level.
   [AgentReplay: deterministic replay of LLM+tools+clock+RNG (author-claimed)](https://www.linkedin.com/posts/victorndunda10_agentreplay-deterministic-replay-and-counterfactual-activity-7482113230765506560-l3FO) · System Design · study · study; author-claimed/unverified
+
+## Dec 2026 applied-AI study-list creators (3 new in this directory)
+
+Added 2026-12-29 from the applied-AI study-list sweep (seed Simranjeet Singh, 2026-12-29, https://lnkd.in/p/dXXiGcvG; COPY FLAG: near-identical earlier list by Akshaya Panigrahi, 2026-12-23, excluded as copy/earlier variant and retained only as provenance flag on the seed entry; the list is opinion, not curriculum, and several items are stale/renamed as labelled). Profile URLs are shown only where verified in a source; for these creators no profile URL was verified, so only verified post links are given and no profile URL was guessed from a post slug. Slug-derived names are labelled; teardown architecture/number claims are author-inferred; dates were not verified in public snippets. Questions derived from these sources are practice-style, not claimed as asked anywhere. Only the company-teardown authors relevant to the new answer-engine and codebase-context design cases are added to this directory; the full sweep set lives in the AI Interview Questions directory.
+
+- **Varun Bhatt (slug-derived)** — Company teardowns: Perplexity architecture (parallel query generation, multi-stage ranking, citation binding) and Stripe ML fraud under 100ms (network signals, foundation-model claim). Author-inferred reverse-engineering; detection-rate and architecture claims unverified against primary sources — do not reuse numbers as facts. Name slug-derived, date not verified.
+  [Perplexity architecture teardown (author-inferred)](https://www.linkedin.com/posts/varunbhtt21_day-34-how-perplexity-built-an-ai-google-activity-7446009372641710080-Duoz) · [Stripe fraud teardown (author claims unverified)](https://www.linkedin.com/posts/varunbhtt21_day-35-how-stripe-catches-fraud-in-100ms-activity-7447107451553988608-UFsy) · AI Engineering · study · author claims unverified
+
+- **Devesh Mamadapur (slug-derived)** — Cursor codebase-search teardown: semantic chunking, embeddings, Merkle trees, hybrid semantic+grep claims. Author-inferred; product reportedly renamed Grok Build (reported caveat, verify primary). Name slug-derived, date not verified.
+  [Cursor codebase search teardown (author-inferred)](https://www.linkedin.com/posts/devesh-mamadapur_cursoride-aiengineering-rag-activity-7478062459904278528-zWU-) · AI Engineering · study · author claims unverified
+
+- **Karan Sood (slug-derived)** — Perplexity cost teardown (Under The Hood series): retrieval as product, token-cost structure, model tiering. Reverse-engineered claims flagged; some conflict with other teardowns. Name slug-derived, date not verified.
+  [Perplexity cost teardown (author-inferred)](https://www.linkedin.com/posts/sood-karan_perplexity-under-the-hood-activity-7449488940845260800-gznB) · AI Engineering · study · author claims unverified
+
+## Dec 2026 reranker-threshold creators (1 new in this directory)
+
+Added 2026-12-30 from the reranker-threshold sweep (seed Nallakantham Jagadeesh, 2026-12-28, https://lnkd.in/p/dwGYV_x4 — correct document top-ranked but deleted by a fixed threshold on a negative raw score; Top-K retention plus sufficiency check as the fix). Profile URLs are shown only where verified in a source; for these creators no profile URL was verified, so only verified post links are given and no profile URL was guessed from a post slug. Slug-derived names are labelled; copy, contamination and self-duplicate flags from the research dossier are preserved on the entries; vendor calibration figures are vendor claims; dates were not verified in public snippets. Questions derived from these sources are practice-style, not claimed as asked anywhere. Navdeep Singh Sidana was updated in place above, not counted again. One further search result was excluded for unsafe attribution (related-post snippet contamination) and is not listed.
+
+- **Sachin Kumar** — Azure AI Search semantic reranker scores (0-4) are ordinal within a candidate pool, not cardinal across pools or indexes; pool composition shifts the distribution; merge by RRF rank or a unified rerank pass, never by merging scores. Directly relevant to threshold config and score-semantics recording. Author claims unverified.
+  [Semantic reranker scores are ordinal within a pool, not cardinal across pools](https://www.linkedin.com/posts/sachin-kumar-9a690a1b6_rag-semanticsearch-informationretrieval-activity-7441268774974070784-M190) · System Design · study · author claims unverified
