@@ -180,3 +180,59 @@ Creators from this sweep are in the [creators directory](creators-directory.html
 
 Creators from this sweep are in the [creators directory](creators-directory.html).
 <!-- agent-substrate-bumped -->
+
+## New — Embedding migration: no new SD page, 0301 already covers it (Dec 2026)
+
+- [Embedding pipeline design and re-embedding migrations (existing deep page, cross-linked from the new PM/Eng pages)](0301-embedding-pipeline-design-and-re-embedding-migrations.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- embedding-migration-bumped -->
+
+## New — Grading methods: 0 new pages, saturated - eval system pages cross-linked (Dec 2026)
+
+Grading-methods sweep (2026-12-30, seed Anurag Karuparti): 0 new pages/questions — saturated. Exact/deterministic-first grading, judge-bias catalogue, pairwise order-swap with flip-rate reporting, trajectory grading and human-gold kappa calibration are already taught on the existing pages below; page count unchanged.
+
+- [Eval system design: offline, online and shadow pipelines](0381-eval-system-design-offline-online-and-shadow-pipelines.html)
+- [LLM-as-judge: calibration, bias and judge economics](0383-llm-as-judge-calibration-bias-and-judge-economics.html)
+- [Trajectory and tool-call evals for agents](0384-trajectory-and-tool-call-evals-for-agents.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- grading-methods-bumped -->
+
+## New — Agent sprawl: 0 new pages, saturated - existing agent-platform pages cross-linked (Dec 2026)
+
+Agent-sprawl sweep (2026-12-30, seed Patrick Combe): 0 new pages — saturated. Front-door-at-scale is already designed on the pages below (gateway/router, multi-vs-single, orchestrator-worker, handoff routing, multi-agent platform case, fleet governance); the new product/engineering treatment lives on the companion sites. Page count unchanged.
+
+- [Agent gateway/router and AG-UI agent-to-frontend event streaming](0343-agent-gateway-router-and-ag-ui-agent-to-frontend-event-streaming.html)
+- [When multi-agent beats single-agent and when it loses](0345-when-multi-agent-beats-single-agent-and-when-it-loses.html)
+- [Orchestrator-worker (supervisor) pattern design](0346-orchestrator-worker-supervisor-pattern-design.html)
+- [Handoffs and swarm routing](0347-handoffs-and-swarm-routing.html)
+- [Case: design a multi-agent platform (A2A/MCP gateway)](0417-case-design-a-multi-agent-platform-a2a-mcp-gateway.html)
+- [Harness vs control-tower fleet governance](0506-harness-vs-control-tower-fleet-governance-evidence-chain-and-kill-switches-above-per-run-h.html)
+- [Companion (AI PM): agent sprawl as a product decision](https://atharvagondkar.github.io/ai-pm-syllabus/0525-agent-sprawl-as-a-product-decision-front-door-orchestrator-vs-one-agent-with-loaded-skills.html)
+- [Companion (AI Engineering): front-door routing vs single-agent skill loading in code](https://atharvagondkar.github.io/ai-engineering-syllabus/0556-front-door-routing-vs-single-agent-skill-loading-in-code-intent-router-evals-context-packaging.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- agent-sprawl-bumped -->
+
+## New — Admission waist: code cheap, proof expensive (Dec 2026)
+
+- [Design the admission plane for agent-generated change: verification capacity, evidence store, signed attestations and backpressure from admission to generation (AWS/GCP/Azure)](0536-design-the-admission-plane-for-agent-generated-change-verification-capacity-evidence-store-signed-attestations.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- admission-waist-bumped -->
+
+## New — AWS AI stack for a mixed estate (Dec 2026)
+
+- [Design the AWS AI stack for a mixed estate: composing Bedrock, SageMaker, AgentCore, Quick and Kiro without layer confusion (AWS/GCP/Azure)](0537-design-the-aws-ai-stack-for-a-mixed-estate-composing-bedrock-sagemaker-agentcore-quick-and-kiro.html)
+<!-- aws-ai-stack-bumped -->
+
+## New — End-to-end AI latency and cost budget (Dec 2026)
+
+- [Design the end-to-end AI latency and cost budget: composing retrieval, caching, routing and serving levers under one p95 SLO](0538-design-the-end-to-end-ai-latency-and-cost-budget-composing-retrieval-caching-routing-and-serving-levers.html)
+<!-- ai-sd-12-topics-bumped -->
+
+## New — Enterprise agent control plane on Microsoft Foundry (Dec 2026)
+
+- [Design the enterprise agent control plane on Microsoft Foundry: inventory, identity, policy, grounding, tool gateway, observability and FinOps (AWS/GCP/Azure)](0539-design-the-enterprise-agent-control-plane-on-microsoft-foundry-inventory-identity-policy.html)
+<!-- microsoft-foundry-bumped -->
