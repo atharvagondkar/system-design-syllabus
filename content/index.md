@@ -236,3 +236,50 @@ Creators from this sweep are in the [creators directory](creators-directory.html
 
 - [Design the enterprise agent control plane on Microsoft Foundry: inventory, identity, policy, grounding, tool gateway, observability and FinOps (AWS/GCP/Azure)](0539-design-the-enterprise-agent-control-plane-on-microsoft-foundry-inventory-identity-policy.html)
 <!-- microsoft-foundry-bumped -->
+
+## New — API gateway vs LLM gateway vs MCP gateway (Dec 2026)
+
+- [API gateway vs LLM gateway vs MCP gateway: requests vs tokens/cost vs tool calls as the unit of control — placement together, and when to introduce an LLM gateway (AWS/GCP/Azure)](0540-api-gateway-vs-llm-gateway-vs-mcp-gateway-requests-vs-tokens-cost-vs-tool-calls-unit-of-control.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- llm-gateway-bumped -->
+
+## New — Tiny/shared adapters: cross-link only, no new page (Dec 2026)
+
+TinyLoRA sweep (2026-12-31, seed Lan Chu): +0 new System Design pages. Tiny/shared adapters only change adapter size and cache maths already parameterised in multi-LoRA serving and routing/versioning below; the variant-family mechanism and whole-model counts live in the AI Engineering companion: https://atharvagondkar.github.io/ai-engineering-syllabus/0561-lora-variant-family-compared-lora-plus-qlora-lora-fa-vera-delta-lora-dora-lora-xs-tinylora.html
+
+- [Multi-LoRA serving, multimodal/pooling serving and OpenAI-compatible APIs](0407-multi-lora-serving-multimodal-pooling-serving-and-openai-compatible-apis.html)
+- [Multi-LoRA routing by harness and tenant: adapter versioning, rollback and eval gates](0503-multi-lora-routing-by-harness-and-tenant-adapter-versioning-rollback-and-eval-gates-per-ad.html)
+- [Fine-tuning and training pipeline design intuition](0305-fine-tuning-and-training-pipeline-design-intuition.html)
+<!-- tinylora-bumped -->
+
+## New — Forward-deployed path: cross-link only, no new page (Dec 2026)
+
+FDE Instagram sweep (2026-12-31, seed @appliedai.tech): +0 new System Design pages. The FDE architecture substance already lives in the pages below; this section makes the path findable. Coding bar and shipped-portfolio ladder live on the AI Engineering site (0562-0572).
+
+- [hybrid and on prem outposts anthos gdc azure arc style patterns air gapped desig](0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html)
+- [portability layers kubernetes terraform otel openai compatible apis as exit ramp](0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html)
+- [mcp a2a gateway placement and identity policy enforcement in cloud](0468-mcp-a2a-gateway-placement-and-identity-policy-enforcement-in-cloud.html)
+- [forward deployed architecture deploying into the customer s cloud account vpc](0472-forward-deployed-architecture-deploying-into-the-customer-s-cloud-account-vpc.html)
+- [restricted egress and private data access design for customer environments](0473-restricted-egress-and-private-data-access-design-for-customer-environments.html)
+- [security review readiness questionnaires pen tests compliance evidence](0474-security-review-readiness-questionnaires-pen-tests-compliance-evidence.html)
+- [handover and operability runbooks slos upgrades customer owned operations](0475-handover-and-operability-runbooks-slos-upgrades-customer-owned-operations.html)
+- [multi tenancy models compared saas multi tenant vs single tenant vs customer clo](0476-multi-tenancy-models-compared-saas-multi-tenant-vs-single-tenant-vs-customer-clo.html)
+- [case design an ai agent deployment inside a regulated bank s cloud](0477-case-design-an-ai-agent-deployment-inside-a-regulated-bank-s-cloud.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- fde-instagram-bumped -->
+
+## New — Composing RAG patterns under a hard per-query cost cap (Dec 2026)
+
+RAG-patterns sweep (2026-12-31, seed Palanisamy Ramasamy, framing only): one composition architecture — adaptive routing, hybrid retrieval, corrective gate and citation verification under a hard per-query dollar cap, knapsack utility-per-token context selection, escalation/when-NOT triggers, degrade/abstain policy, AWS/GCP/Azure. Pattern list itself saturated; no types-of-RAG topic added.
+
+- [Composing RAG patterns under a hard per-query cost cap: adaptive routing, hybrid retrieval, corrective gate and citation verification as one budgeted architecture (AWS/GCP/Azure)](0541-composing-rag-patterns-under-hard-per-query-cost-cap-knapsack-utility-per-token.html)
+<!-- rag-patterns-sd-bumped -->
+
+## New — Approve-before-publish content pipeline (Jan 2027)
+
+AI voice blind-test sweep (2027-01-01, seed Veer Adyani, framing only): hash-bound approval, idempotent publish, AI-label propagation, AWS/GCP/Azure. Seed 3/12 is chance-compatible, scraping others refused.
+
+- [Case: design an approve-before-publish content pipeline](0542-approve-before-publish-content-pipeline-version-bound-approval-idempotent-publish-ai-label.html)
+<!-- ai-voice-blind-test-sd-bumped -->
